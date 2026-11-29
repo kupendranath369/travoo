@@ -10,12 +10,12 @@ import { T, radius, space } from "@/src/components/ui";
 import { useSetMode } from "@/src/useMode";
 import { useTheme } from "@/src/theme";
 
-function RoleCard({ img, title, points, bg, accent, onPress, testID, busy, delay }: { img: string; title: string; points: string[]; bg: string; accent: string; onPress: () => void; testID: string; busy: boolean; delay: number }) {
+function RoleCard({ img, title, points, bg, accent, onPress, testID, busy, delay }: { img: any; title: string; points: string[]; bg: string; accent: string; onPress: () => void; testID: string; busy: boolean; delay: number }) {
   return (
     <Animated.View entering={FadeInDown.delay(delay).duration(450)}>
       <Pressable testID={testID} disabled={busy} onPress={onPress} style={({ pressed }) => [float, { flexDirection: "row", alignItems: "center", overflow: "hidden", borderRadius: radius.lg,
         backgroundColor: bg, minHeight: 150, opacity: busy ? 0.6 : 1, transform: [{ scale: pressed ? 0.97 : 1 }] }]}>
-        <FloatingImage uri={img} delay={delay} style={{ width: "40%", height: 150 }} />
+        <FloatingImage source={typeof img === "string" ? undefined : img} uri={typeof img === "string" ? img : undefined} delay={delay} style={{ width: "40%", height: 150 }} />
         <View style={{ flex: 1, padding: space.md, gap: 4 }}>
           <T size={22} weight="800" color={accent}>{title}</T>
           {points.map((p) => (

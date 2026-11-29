@@ -15,8 +15,6 @@ import { PhoneOtp } from "@/src/components/PhoneOtp";
 import { LANGUAGES, useI18n } from "@/src/i18n";
 import { useTheme } from "@/src/theme";
 import { useOtpEnabled } from "@/src/useOtp";
-import { useSetMode } from "@/src/useMode";
-import { ModeSheet } from "@/src/components/ModeSheet";
 import { uploadWithProgress } from "@/src/utils/upload";
 
 function Row({ icon, label, onPress, right, testID }: { icon: IconName; label: string; onPress: () => void; right?: React.ReactNode; testID: string }) {
@@ -36,8 +34,6 @@ function Row({ icon, label, onPress, right, testID }: { icon: IconName; label: s
 
 export default function ProfileScreen() {
   const otpOn = useOtpEnabled();
-  const setMode = useSetMode();
-  const [modeSheet, setModeSheet] = useState(false);
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const { t, lang } = useI18n();
@@ -143,17 +139,6 @@ export default function ProfileScreen() {
             <PhoneOtp testPrefix="link" sendPath="/me/phone/send" verifyPath="/me/phone/verify" submitLabel="Verify number" onVerified={async () => { await refresh(); toast("Mobile number verified"); }} />
           </Card>
         ) : null}
-
-        <Pressable testID="profile-switch-mode-row" onPress={() => setModeSheet(true)} style={{ flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, borderRadius: radius.lg, backgroundColor: colors.brandSoft }}>
-          <Ionicons name="swap-horizontal" size={26} color={colors.brandPrimary} />
-          <View style={{ flex: 1 }}>
-            <T weight="800">Change Role</T>
-            <T size={12} color={colors.muted}>Now: {(user.account_type ?? "passenger") === "driver" ? "Driver" : "Passenger"} · change to {(user.account_type ?? "passenger") === "driver" ? "Passenger" : "Driver"}</T>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color={colors.muted} />
-        </Pressable>
-        <ModeSheet open={modeSheet} current={user.account_type ?? "passenger"} onClose={() => setModeSheet(false)}
-          onSwitch={async (m) => { try { await setMode(m); setModeSheet(false); toast(m === "driver" ? "You're now a Driver" : "You're now a Passenger"); router.replace("/"); } catch (e: any) { toast(e.message, "error"); } }} />
 
         <Card testID="personal-profile-card" style={{ gap: space.sm, padding: space.md, backgroundColor: colors.surfaceSecondary, borderRadius: radius.lg, shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 3 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>

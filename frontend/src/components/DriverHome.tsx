@@ -8,7 +8,7 @@ import { api, pictureUrl } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { LocalDriverDashboard } from "@/src/components/localdriver/Dashboard";
 import { float, PRO_STATUS } from "@/src/components/localdriver/parts";
-import { NotificationBell } from "@/src/components/NotificationBell";
+import { ModeSwitchPill } from "@/src/components/ModeSwitchPill";
 import { Avatar, Badge, Btn, IconName, T, radius, space } from "@/src/components/ui";
 import { useTheme } from "@/src/theme";
 
@@ -51,12 +51,13 @@ export function DriverHome() {
   return (
     <ScrollView testID="driver-home" refreshControl={<RefreshControl refreshing={false} onRefresh={load} />}
       contentContainerStyle={{ padding: space.lg, paddingTop: insets.top + space.md, gap: space.lg, paddingBottom: insets.bottom + 120 }}>
-      <Pressable testID="driver-home-profile" onPress={() => router.push("/profile")} style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-        <Avatar name={user?.name ?? ""} uri={pictureUrl(user?.picture)} size={48} />
-        <T size={20} weight="800" style={{ flex: 1 }}>Hi, {user?.name?.split(" ")[0]}</T>
-        <Badge testID="driver-home-mode" label="Driver Mode" tone="info" />
-        <NotificationBell testID="driver-home-notifications-button" />
-      </Pressable>
+      <View testID="driver-home-profile" style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
+        <Pressable onPress={() => router.push("/profile")} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.md }}>
+          <Avatar name={user?.name ?? ""} uri={pictureUrl(user?.picture)} size={48} />
+          <T size={20} weight="800" style={{ flex: 1 }}>Hi, {user?.name?.split(" ")[0]}</T>
+        </Pressable>
+        <ModeSwitchPill testID="driver-home-mode-switch" />
+      </View>
       {!me ? null : !p ? (
         <>
           <View style={{ gap: 4 }}>

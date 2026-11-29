@@ -27,14 +27,14 @@ export default function BookingsScreen() {
   const router = useRouter();
   const toast = useToast();
   const params = useLocalSearchParams<{ tab?: string }>();
-  const [tab, setTab] = useState<"passenger" | "requests" | "driver" | "hire">("passenger");
+  const [tab, setTab] = useState<"passenger" | "requests" | "driver">("passenger");
   const [rows, setRows] = useState<any[] | null>(null);
   const [err, setErr] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [matchModal, setMatchModal] = useState<{ req: any; matches: any[] | null } | null>(null);
 
   useEffect(() => {
-    if (params.tab && ["passenger", "requests", "driver", "hire"].includes(params.tab)) {
+    if (params.tab && ["passenger", "requests", "driver"].includes(params.tab)) {
       setRows(null);
       setTab(params.tab as any);
     }
@@ -48,9 +48,7 @@ export default function BookingsScreen() {
           ? "/bookings/mine"
           : tab === "requests"
             ? "/ride-requests/mine"
-            : tab === "hire"
-              ? "/hire/bookings"
-              : "/trips/mine";
+            : "/trips/mine";
       setRows(await api(path));
     } catch (e: any) {
       setErr(e.message);
@@ -99,7 +97,6 @@ export default function BookingsScreen() {
           <Chip testID="bookings-tab-passenger" icon="person-outline" label={t("bookings.as_passenger")} active={tab === "passenger"} onPress={() => { setRows(null); setTab("passenger"); }} />
           <Chip testID="bookings-tab-requests" icon="notifications-outline" label="My Ride Requests" active={tab === "requests"} onPress={() => { setRows(null); setTab("requests"); }} />
           <Chip testID="bookings-tab-driver" icon="car-outline" label={t("bookings.as_driver")} active={tab === "driver"} onPress={() => { setRows(null); setTab("driver"); }} />
-          <Chip testID="bookings-tab-hire" icon="key-outline" label={t("v2.hire_bookings")} active={tab === "hire"} onPress={() => { setRows(null); setTab("hire"); }} />
         </ScrollView>
       </View>
       {err ? (
@@ -165,15 +162,6 @@ export default function BookingsScreen() {
                   </Card>
                 );
               })()
-            ) : tab === "hire" ? (
-              <Card testID={`hire-row-${item.booking_id}`} onPress={() => router.push(`/hire/${item.booking_id}`)} style={{ gap: space.sm }}>
-                <View style={{ flexDirection: "row", justifyContent: "space-between", gap: space.sm }}>
-                  <T weight="800" style={{ flex: 1 }} numberOfLines={1}>{item.route}</T>
-                  {status(item.status)}
-                </View>
-                <T size={13} color={colors.muted}>{t(`v2.svc.${item.service_type}`)} · {fmtDate(item.date)} · {fmtTime(item.time)} · {item.hours}h</T>
-                <T weight="800" color={colors.brandPrimary}>{inr(item.service_fee)}</T>
-              </Card>
             ) : tab === "passenger" ? (
               <Card testID={`booking-row-${item.booking_id}`} onPress={() => router.push(`/booking/${item.booking_id}`)} style={{ gap: space.sm }}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between", gap: space.sm }}>

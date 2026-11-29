@@ -554,10 +554,27 @@ class SessionIn(BaseModel):
     session_id: str
 
 
+_BAD_EMAIL_DOMAINS = {
+    "gamil.com", "gmial.com", "gmal.com", "gnail.com", "gmai.com", "gmail.co", "gmail.cm", "gmaill.com",
+    "yaho.com", "yahoo.co", "hotmal.com", "outlok.com", "iclud.com",
+}
+
+
+def _validate_email_domain(email: str) -> str:
+    em = (email or "").strip().lower()
+    if "@" not in em or "." not in em.split("@", 1)[1]:
+        raise HTTPException(400, "This email or Gmail address doesn't exist. Please enter a valid email.")
+    local, domain = em.split("@", 1)
+    if not local or domain in _BAD_EMAIL_DOMAINS or domain.startswith(".") or domain.endswith("."):
+        raise HTTPException(400, "This email or Gmail address doesn't exist. Please check your email spelling.")
+    return em
+
+
 @api.post("/auth/register")
 async def register(body: RegisterIn):
     if not body.consent:
         raise HTTPException(400, "Consent is required")
+    _validate_email_domain(body.email)
     if body.phone and not re.fullmatch(r"[6-9]\d{9}", body.phone):
         raise HTTPException(400, "Enter a valid 10-digit mobile number, or leave it empty")
     if body.phone and await db.users.find_one({"phone": body.phone}, {"_id": 1}):
@@ -576,12 +593,14 @@ async def register(body: RegisterIn):
 
 @api.post("/auth/login")
 async def login(body: LoginIn, request: Request):
-    email = body.email.lower()
+    email = _validate_email_domain(body.email)
     await rate_limit(f"login:ip:{client_ip(request)}", 30, 900)
     await rate_limit(f"login:email:{email}", 10, 900)
     user = await db.users.find_one({"email": email})
-    if not user or not user.get("password_hash") or not check_pw(body.password, user["password_hash"]):
-        raise HTTPException(401, "Incorrect email or password")
+    if not user:
+        raise HTTPException(404, "This email or Gmail address doesn't exist.")
+    if not user.get("password_hash") or not check_pw(body.password, user["password_hash"]):
+        raise HTTPException(401, "Incorrect password")
     if user.get("suspended"):
         raise HTTPException(403, "Account suspended. Contact support.")
     if user.get("role") == "admin":
@@ -612,15 +631,14 @@ def reset_email_html(name: str, web_link: str, app_link: str) -> str:
 
 @api.post("/auth/forgot-password")
 async def forgot_password(body: ForgotPasswordIn, request: Request):
-    email = body.email.lower()
-    await rate_limit(f"forgot:ip:{client_ip(request)}", 10, 900)
-    await rate_limit(f"forgot:email:{email}", 3, 900, "Too many reset requests for this email. Please wait 15 minutes.")
-    if not email_configured():
-        logger.error("forgot-password requested but email service is not configured (EMERGENT_EMAIL_KEY / EMAIL_FROM_NAME)")
-        raise HTTPException(503, "Password reset emails are not available right now. Please contact Travoo support.")
+    email = _validate_email_domain(body.email)
+    await rate_limit(f"forgot:ip:{client_ip(request)}", 15, 900)
+    await rate_limit(f"forgot:email:{email}", 5, 900, "Too many reset requests for this email. Please wait 15 minutes.")
     user = await db.users.find_one({"email": email}, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "role": 1, "suspended": 1})
-    if not user or user.get("suspended"):
-        return GENERIC_RESET
+    if not user:
+        raise HTTPException(404, "This email or Gmail address doesn't exist.")
+    if user.get("suspended"):
+        raise HTTPException(403, "This account is suspended. Contact Travoo support.")
     raw = secrets.token_urlsafe(32)
     rid = nid("rst")
     await db.password_resets.update_many({"user_id": user["user_id"], "used_at": None}, {"$set": {"used_at": now(), "superseded": True}})
@@ -629,6 +647,12 @@ async def forgot_password(body: ForgotPasswordIn, request: Request):
                                          "ip": client_ip(request), "provider_status": "pending"})
     path = "reset-password"
     web_link, app_link = f"{FRONTEND_URL}/{path}?token={raw}", f"{APP_SCHEME}://{path}?token={raw}"
+    if not email_configured():
+        await db.password_resets.update_one({"request_id": rid}, {"$set": {"provider_status": "not_configured", "used_at": now()}})
+        raise HTTPException(
+            503,
+            "Email service is not configured yet. Please add SMTP_USER and SMTP_PASS (Gmail App Password) in backend/.env so reset links can be emailed.",
+        )
     try:
         email_id = await send_email(to=user["email"], subject="Reset Your Travoo Password",
                                     html=reset_email_html(user.get("name") or "there", web_link, app_link),
@@ -636,10 +660,10 @@ async def forgot_password(body: ForgotPasswordIn, request: Request):
                                     idempotency_key=f"password-reset/{rid}")
     except (EmailNotConfigured, EmailSendFailed):
         await db.password_resets.update_one({"request_id": rid}, {"$set": {"provider_status": "failed", "used_at": now()}})
-        raise HTTPException(400, "We couldn't send the reset email to this address. Please check the email or try again in a few minutes.")
+        raise HTTPException(400, "We couldn't send the reset email to this address. Please check your SMTP settings or try again.")
     await db.password_resets.update_one({"request_id": rid}, {"$set": {"provider_status": "accepted", "provider_email_id": email_id}})
     await audit(user["user_id"], "password.reset_requested", user["user_id"], {"request_id": rid})
-    return GENERIC_RESET
+    return {"status": "sent", "message": f"Password reset link has been sent to {user['email']}. Open the link in your inbox to reset your password."}
 
 
 def check_password_strength(p: str):
@@ -4169,10 +4193,13 @@ async def startup():
         await db.users.update_one({"user_id": d["user_id"], "picture": {"$not": {"$regex": "^file_"}}}, {"$set": {"picture": d["photos"]["profile"]}})
         await db.driver_documents.update_one({"user_id": d["user_id"]}, {"$unset": {"photos.profile": ""}})
     app.state.geo_sync = asyncio.create_task(geo_router.sync_loop())
-    try:
-        await run_in_threadpool(init_storage)
-    except Exception as exc:
-        logger.error("object storage init failed: %s", exc)
+    if os.environ.get("EMERGENT_LLM_KEY", "").strip():
+        async def _bg_storage():
+            try:
+                await run_in_threadpool(init_storage)
+            except Exception as exc:
+                logger.error("object storage init failed: %s", exc)
+        app.state.storage_task = asyncio.create_task(_bg_storage())
 
 
 @app.on_event("shutdown")

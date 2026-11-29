@@ -10,6 +10,7 @@ import { DateField } from "@/src/components/Calendar";
 import { FloatingView } from "@/src/components/FloatingImage";
 import { LocationField } from "@/src/components/LocationField";
 import { ServiceTile, TravelScene } from "@/src/components/HomeScene";
+import { ModeSwitchPill } from "@/src/components/ModeSwitchPill";
 import { RideCard } from "@/src/components/RideCard";
 import { Avatar, Btn, Card, IconName, T, radius, space } from "@/src/components/ui";
 import { useAuth } from "@/src/auth";
@@ -35,13 +36,11 @@ function PassengerHome() {
   const [date, setDate] = useState<string | null>(null);
   const [formErr, setFormErr] = useState("");
   const [featured, setFeatured] = useState<any[]>([]);
-  const [unread, setUnread] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
-    const [r, n, f] = await Promise.all([api("/searches").catch(() => []), api("/notifications").catch(() => ({ unread: 0 })), api("/featured").catch(() => [])]);
+    const [r, f] = await Promise.all([api("/searches").catch(() => []), api("/featured").catch(() => [])]);
     setRecent(r);
-    setUnread(n.unread);
     setFeatured(f);
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -79,15 +78,17 @@ function PassengerHome() {
       >
         <View testID="home-header" style={{ height: 250 + insets.top }}>
           <TravelScene height={250 + insets.top} />
-          <Pressable testID="home-profile-section" onPress={() => router.push("/profile")} style={{ paddingTop: insets.top + space.sm, paddingHorizontal: space.lg, flexDirection: "row", alignItems: "center", gap: space.md }}>
-            <Avatar name={user?.name ?? ""} uri={pictureUrl(user?.picture)} size={48} />
-            <View style={{ flex: 1 }}>
-              <T size={20} weight="800">Hi, {user?.name?.split(" ")[0] || "there"}</T>
-              <T size={13}>Plan your next trip with Travoo</T>
-            </View>
+          <View testID="home-profile-section" style={{ paddingTop: insets.top + space.sm, paddingHorizontal: space.lg, flexDirection: "row", alignItems: "center", gap: space.md }}>
+            <Pressable onPress={() => router.push("/profile")} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.md }}>
+              <Avatar name={user?.name ?? ""} uri={pictureUrl(user?.picture)} size={48} />
+              <View style={{ flex: 1 }}>
+                <T size={20} weight="800">Hi, {user?.name?.split(" ")[0] || "there"}</T>
+                <T size={13}>Plan your next trip with Travoo</T>
+              </View>
+            </Pressable>
             {user?.role === "admin" && icon("shield-checkmark-outline", () => router.push("/admin/login"), "home-admin-button")}
-            {icon("notifications-outline", () => router.push("/notifications"), "home-notifications-button", unread > 0)}
-          </Pressable>
+            <ModeSwitchPill testID="home-mode-switch" />
+          </View>
         </View>
         <Animated.View entering={FadeInDown.duration(400)} style={{ marginHorizontal: space.lg, marginTop: -6 }}>
           <Card testID="home-search-card" style={{ gap: space.sm, borderWidth: 0, shadowColor: "#14233A", shadowOpacity: 0.1, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 5 }}>

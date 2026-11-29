@@ -9,7 +9,7 @@ import { useBookingAlertSound } from "@/src/alerts";
 import { formatHomeLabel, HomeLocationModal } from "@/src/components/localdriver/HomeLocationModal";
 import { float, ServiceCard, Switch } from "@/src/components/localdriver/parts";
 import { useToast } from "@/src/components/toast";
-import { NotificationBell } from "@/src/components/NotificationBell";
+import { ModeSwitchPill } from "@/src/components/ModeSwitchPill";
 import { Avatar, Badge, Btn, ErrorBox, Header, IconName, Loading, T, radius, space } from "@/src/components/ui";
 import { inr, useI18n } from "@/src/i18n";
 import { useTheme } from "@/src/theme";
@@ -69,19 +69,20 @@ export function LocalDriverDashboard({ embedded = false }: { embedded?: boolean 
     <View style={{ flex: 1, backgroundColor: colors.surface }}>
       {embedded ? null : <Header title="Local Driver" />}
       <ScrollView refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} contentContainerStyle={{ padding: space.lg, paddingTop: embedded ? insets.top + space.sm : space.lg, gap: space.lg, paddingBottom: insets.bottom + space.xxl }}>
-        <Pressable testID="dash-header" onPress={() => router.push("/profile")} style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-          <Avatar name={p.name} uri={pictureUrl(d.photos?.profile)} size={60} />
-          <View style={{ flex: 1, gap: 3 }}>
-            <T testID="dash-name" size={20} weight="800">Hi, {p.name?.split(" ")[0]}</T>
-            <Badge testID="dash-verified-badge" icon="shield-checkmark" label="Verified Driver" tone="warning" />
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <Ionicons name="location-outline" size={13} color={colors.muted} />
-              <T testID="dash-taluk" size={12} color={colors.muted}>{p.home?.subdistrict_name}, {p.home?.district_name}</T>
+        <View testID="dash-header" style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
+          <Pressable onPress={() => router.push("/profile")} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.md }}>
+            <Avatar name={p.name} uri={pictureUrl(d.photos?.profile)} size={60} />
+            <View style={{ flex: 1, gap: 3 }}>
+              <T testID="dash-name" size={20} weight="800">Hi, {p.name?.split(" ")[0]}</T>
+              <Badge testID="dash-verified-badge" icon="shield-checkmark" label="Verified Driver" tone="warning" />
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <Ionicons name="location-outline" size={13} color={colors.muted} />
+                <T testID="dash-taluk" size={12} color={colors.muted}>{p.home?.subdistrict_name}, {p.home?.district_name}</T>
+              </View>
             </View>
-          </View>
-          {embedded ? <View testID="dash-mode-pill" style={{ alignSelf: "flex-start", paddingHorizontal: space.md, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.brandSecondary }}><T size={12} weight="800" color="#fff">Driver Mode</T></View> : null}
-          {embedded ? <NotificationBell testID="dash-notifications-button" /> : null}
-        </Pressable>
+          </Pressable>
+          {embedded ? <View style={{ alignSelf: "flex-start" }}><ModeSwitchPill testID="dash-mode-switch" /></View> : null}
+        </View>
 
         <View testID="dash-online-card" style={[float, { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, borderRadius: radius.lg, backgroundColor: p.online ? colors.brandSoft : colors.surfaceSecondary }]}>
           <Ionicons name="location" size={26} color={p.online ? colors.brandPrimary : colors.muted} />

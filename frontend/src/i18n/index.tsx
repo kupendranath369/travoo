@@ -133,7 +133,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
         const dd = String(d.getDate()).padStart(2, "0");
         const mm = String(d.getMonth() + 1).padStart(2, "0");
         const yyyy = d.getFullYear();
-        return `${dd}/${mm}/${yyyy}`;
+        return `${dd}-${mm}-${yyyy}`;
       }
       if (opts.hour) {
         const dd = String(d.getDate()).padStart(2, "0");
@@ -143,7 +143,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
         const h12 = h24 % 12 || 12;
         const min = String(d.getMinutes()).padStart(2, "0");
         const ap = h24 >= 12 ? "PM" : "AM";
-        return `${dd}/${mm}/${yyyy}, ${String(h12).padStart(2, "0")}:${min} ${ap}`;
+        return `${dd}-${mm}-${yyyy}, ${String(h12).padStart(2, "0")}-${min} ${ap}`;
       }
       try {
         return new Intl.DateTimeFormat(`${lang}-IN`, opts).format(d);

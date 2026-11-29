@@ -10,16 +10,9 @@ import { DateField } from "@/src/components/Calendar";
 import { isoDate, TimeChips } from "@/src/components/DateChips";
 import { LocationField } from "@/src/components/LocationField";
 import { useToast } from "@/src/components/toast";
-import { Badge, Btn, Card, Chip, Field, Header, Stepper, T, space } from "@/src/components/ui";
+import { Badge, Btn, Card, Field, Header, Stepper, T, space } from "@/src/components/ui";
 import { useI18n } from "@/src/i18n";
 import { useTheme } from "@/src/theme";
-
-const FLEX_OPTIONS: [number, string][] = [
-  [60, "±1 hr"],
-  [120, "±2 hrs"],
-  [180, "±3 hrs"],
-  [360, "±6 hrs"],
-];
 
 export default function RequestRideScreen() {
   const insets = useSafeAreaInsets();
@@ -36,14 +29,18 @@ export default function RequestRideScreen() {
   const [dropAddress, setDropAddress] = useState("");
   const [date, setDate] = useState<string | null>(isoDate(new Date(Date.now() + 86400000)));
   const [time, setTime] = useState("09:00");
+  const [toTime, setToTime] = useState("12:00");
   const [flexible, setFlexible] = useState(true);
-  const [flexMins, setFlexMins] = useState(180);
   const [seats, setSeats] = useState(1);
-  const [preferredPrice, setPreferredPrice] = useState("");
   const [instructions, setInstructions] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [created, setCreated] = useState<any | null>(null);
+
+  const toMins = (hhmm: string) => {
+    const [h, m] = (hhmm || "09:00").split(":").map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
 
   useEffect(() => {
     if (p.edit) {
@@ -57,9 +54,9 @@ export default function RequestRideScreen() {
         setDate(req.date || isoDate(new Date(Date.now() + 86400000)));
         setTime(req.time || "09:00");
         setFlexible(Boolean(req.flexible_time));
-        setFlexMins(req.flex_window_minutes || 180);
+        const endM = Math.min(23 * 60 + 55, toMins(req.time || "09:00") + Number(req.flex_window_minutes || 180));
+        setToTime(`${String(Math.floor(endM / 60)).padStart(2, "0")}:${String(endM % 60).padStart(2, "0")}`);
         setSeats(Number(req.seats || 1));
-        setPreferredPrice(req.preferred_price ? String(req.preferred_price) : "");
         setInstructions(req.instructions || "");
         return;
       } catch {}
@@ -86,10 +83,7 @@ export default function RequestRideScreen() {
     if (!from || !to) return setErr("Please select both Leaving from and Going to locations.");
     if (from.loc_id === to.loc_id) return setErr("Pickup and destination must be different.");
     if (!date) return setErr("Please choose a journey date.");
-    const priceNum = preferredPrice.trim() ? parseInt(preferredPrice.trim(), 10) : null;
-    if (preferredPrice.trim() && (Number.isNaN(priceNum) || (priceNum ?? 0) < 10)) {
-      return setErr("Enter a valid preferred price per passenger (at least ₹10) or leave it blank.");
-    }
+    const computedFlex = flexible ? Math.max(30, Math.min(720, Math.abs(toMins(toTime) - toMins(time)) || 180)) : 60;
     setErr("");
     setBusy(true);
     try {
@@ -102,9 +96,9 @@ export default function RequestRideScreen() {
             date,
             time,
             flexible_time: flexible,
-            flex_window_minutes: flexMins,
+            flex_window_minutes: computedFlex,
             seats,
-            preferred_price: priceNum,
+            preferred_price: null,
             instructions: instructions.trim(),
           },
         });
@@ -120,9 +114,9 @@ export default function RequestRideScreen() {
             date,
             time,
             flexible_time: flexible,
-            flex_window_minutes: flexMins,
+            flex_window_minutes: computedFlex,
             seats,
-            preferred_price: priceNum,
+            preferred_price: null,
             instructions: instructions.trim(),
           },
         });
@@ -190,41 +184,35 @@ export default function RequestRideScreen() {
         </Card>
 
         <Card style={{ gap: space.md }}>
-          <T weight="800">Date &amp; Time</T>
-          <DateField testID="req-date" label="Journey date" value={date} onChange={setDate} />
-          <T size={13} weight="600" color={colors.muted}>Preferred departure time</T>
-          <TimeChips testID="req-time" value={time} onChange={setTime} />
+          <T weight="800">Date &amp; Departure Time</T>
+          <DateField testID="req-date" label="Journey date (DD-MM-YYYY)" value={date} onChange={setDate} />
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: space.xs }}>
             <View style={{ flex: 1, paddingRight: space.md }}>
               <T weight="700">Flexible departure time</T>
-              <T size={12} color={colors.muted}>Get notified for rides around your preferred time</T>
+              <T size={12} color={colors.muted}>Choose a departure window from HH-MM to HH-MM</T>
             </View>
             <Switch testID="req-flexible-toggle" value={flexible} onValueChange={setFlexible} trackColor={{ true: colors.brandPrimary }} />
           </View>
-          {flexible ? (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-              {FLEX_OPTIONS.map(([m, lbl]) => (
-                <Chip key={m} testID={`req-flex-${m}`} label={lbl} active={flexMins === m} onPress={() => setFlexMins(m)} />
-              ))}
+          <View style={{ flexDirection: "row", gap: space.sm }}>
+            <View style={{ flex: 1, gap: 4 }}>
+              <T size={12} weight="700" color={colors.muted}>{flexible ? "From (HH-MM)" : "Departure Time (HH-MM)"}</T>
+              <TimeChips testID="req-time" value={time} onChange={setTime} />
             </View>
-          ) : null}
+            {flexible ? (
+              <View style={{ flex: 1, gap: 4 }}>
+                <T size={12} weight="700" color={colors.muted}>To (HH-MM)</T>
+                <TimeChips testID="req-to-time" value={toTime} onChange={setToTime} />
+              </View>
+            ) : null}
+          </View>
         </Card>
 
         <Card style={{ gap: space.md }}>
-          <T weight="800">Passengers &amp; Preferences</T>
+          <T weight="800">Passengers &amp; Notes</T>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
             <T weight="600">Number of passengers</T>
             <Stepper testID="req-passengers" value={seats} min={1} max={8} onChange={setSeats} />
           </View>
-          <Field
-            testID="req-preferred-price"
-            label="Preferred price per passenger (optional, ₹)"
-            value={preferredPrice}
-            onChangeText={(x) => setPreferredPrice(x.replace(/\D/g, ""))}
-            placeholder="e.g. 350"
-            keyboardType="number-pad"
-            maxLength={5}
-          />
           <Field
             testID="req-instructions"
             label="Additional travel instructions (optional)"

@@ -1,21 +1,21 @@
 import Ionicons from "@react-native-vector-icons/ionicons";
-import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import React, { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { IMG, Wordmark } from "@/src/components/Brand";
+import { FloatingImage } from "@/src/components/FloatingImage";
 import { float } from "@/src/components/localdriver/parts";
 import { T, radius, space } from "@/src/components/ui";
 import { useSetMode } from "@/src/useMode";
 import { useTheme } from "@/src/theme";
 
-function ModeCard({ img, kicker, title, points, bg, accent, onPress, testID, busy }: { img: string; kicker: string; title: string; points: string[]; bg: string; accent: string; onPress: () => void; testID: string; busy: boolean }) {
+function ModeCard({ img, kicker, title, points, bg, accent, onPress, testID, busy, delay = 0 }: { img: any; kicker: string; title: string; points: string[]; bg: string; accent: string; onPress: () => void; testID: string; busy: boolean; delay?: number }) {
   return (
-    <Pressable testID={testID} disabled={busy} onPress={onPress} style={({ pressed }) => [float, { flexDirection: "row", overflow: "hidden", borderRadius: radius.lg, backgroundColor: bg,
+    <Pressable testID={testID} disabled={busy} onPress={onPress} style={({ pressed }) => [float, { flexDirection: "row", alignItems: "center", overflow: "hidden", borderRadius: radius.lg, backgroundColor: bg,
       minHeight: 168, opacity: busy ? 0.6 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
-      <Image source={{ uri: img }} style={{ width: "42%" }} contentFit="cover" />
+      <FloatingImage source={typeof img === "string" ? undefined : img} uri={typeof img === "string" ? img : undefined} delay={delay} style={{ width: "42%", height: 168 }} />
       <View style={{ flex: 1, padding: space.md, gap: 4 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
           <View><T size={13} weight="700">{kicker}</T><T size={24} weight="800" color={accent}>{title}</T></View>

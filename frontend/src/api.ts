@@ -1,4 +1,5 @@
-const BASE = `${process.env.EXPO_PUBLIC_BACKEND_URL}/api`;
+const BACKEND = (process.env.EXPO_PUBLIC_BACKEND_URL || "http://127.0.0.1:8001").replace(/\/+$/, "");
+const BASE = `${BACKEND}/api`;
 
 let token: string | null = null;
 let onUnauthorized: (() => void) | null = null;
