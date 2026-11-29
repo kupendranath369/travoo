@@ -63,20 +63,38 @@ export function TravelScene({ height }: { height: number }) {
   );
 }
 
-/** Home service tile: illustration on top, navy band with gold accents. */
-export function ServiceTile({ art, title, sub }: { art: number; title: string; sub: string }) {
+/** Compact floating service tab on Home: no images or icons, crisp typography. */
+export function ServiceTile({ title, sub, tone = "navy" }: { art?: number; title: string; sub: string; tone?: "green" | "navy" }) {
+  const isGreen = tone === "green";
+  const bg = isGreen ? "#129A63" : "#0B1D33";
+  const border = isGreen ? "#0D7B4E" : "#E8A317";
+  const subColor = isGreen ? "rgba(255,255,255,0.9)" : "#E8A317";
   return (
-    <View style={{ flex: 1, borderRadius: 22, backgroundColor: NAVY, borderWidth: 2, borderColor: GOLD, overflow: "hidden",
-      shadowColor: NAVY, shadowOpacity: 0.25, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 5 }}>
-      <Image source={art} style={{ width: "100%", aspectRatio: 392 / 218 }} contentFit="cover" />
-      <Svg width="100%" height={22} viewBox="0 0 100 22" preserveAspectRatio="none" style={{ marginTop: -21 }}>
-        <Path d="M0 12 Q 25 0 50 10 T 100 6 L 100 22 L 0 22 Z" fill={NAVY} />
-        <Path d="M0 12 Q 25 0 50 10 T 100 6" stroke={GOLD} strokeWidth={1.2} fill="none" />
-      </Svg>
-      <View style={{ paddingHorizontal: 10, paddingBottom: 12, paddingTop: 2, alignItems: "center", gap: 2 }}>
-        <Animated.Text numberOfLines={1} adjustsFontSizeToFit style={{ fontFamily: "PJS-ExtraBold", fontSize: 19, color: "#FFFFFF" }}>{title}</Animated.Text>
-        <Animated.Text numberOfLines={1} adjustsFontSizeToFit style={{ fontFamily: "PJS-Bold", fontSize: 14, color: GOLD }}>{sub}</Animated.Text>
-      </View>
+    <View
+      style={{
+        flex: 1,
+        borderRadius: 16,
+        backgroundColor: bg,
+        borderWidth: 1.5,
+        borderColor: border,
+        paddingVertical: 14,
+        paddingHorizontal: 12,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 3,
+        shadowColor: bg,
+        shadowOpacity: 0.22,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 4,
+      }}
+    >
+      <Animated.Text numberOfLines={1} style={{ fontFamily: "PJS-ExtraBold", fontSize: 16, color: "#FFFFFF", letterSpacing: 0.2 }}>
+        {title}
+      </Animated.Text>
+      <Animated.Text numberOfLines={1} style={{ fontFamily: "PJS-SemiBold", fontSize: 12, color: subColor }}>
+        {sub}
+      </Animated.Text>
     </View>
   );
 }

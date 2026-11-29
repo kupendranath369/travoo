@@ -42,7 +42,21 @@ export function LocationField({ label, value, onChange, icon = "location-outline
   );
 }
 
-export function LocationSearchModal({ visible, title, onClose, onSelect }: { visible: boolean; title: string; onClose: () => void; onSelect: (l: Loc) => void }) {
+export function LocationSearchModal({
+  visible,
+  title,
+  onClose,
+  onSelect,
+  suggested,
+  suggestedTitle = "Main cities along your route",
+}: {
+  visible: boolean;
+  title: string;
+  onClose: () => void;
+  onSelect: (l: Loc) => void;
+  suggested?: Loc[];
+  suggestedTitle?: string;
+}) {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const { t, fmtDate } = useI18n();
@@ -178,16 +192,22 @@ export function LocationSearchModal({ visible, title, onClose, onSelect }: { vis
             </View>
           ) : null}
           <FlatList
-            data={rows}
+            data={!q.trim() && suggested?.length ? suggested : rows}
             keyboardShouldPersistTaps="handled"
             keyExtractor={(i) => i.loc_id}
             contentContainerStyle={{ paddingBottom: insets.bottom + space.xl }}
-            ListHeaderComponent={rows.length > 0 ? () => (
-              <Pressable testID="location-map-button" onPress={() => setMapAt(rows[0] ? { lat: rows[0].lat, lng: rows[0].lng } : null)} style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md, backgroundColor: colors.brandPrimary, marginHorizontal: space.lg, marginTop: space.sm, borderRadius: radius.lg, minHeight: 56 }}>
-                <Ionicons name="map" size={24} color={colors.onBrandPrimary} />
-                <T weight="700" size={16} color={colors.onBrandPrimary}>{t("geo.choose_map")}</T>
-              </Pressable>
-            ) : undefined}
+            ListHeaderComponent={
+              !q.trim() && suggested?.length ? () => (
+                <View style={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.xs }}>
+                  <T size={12} weight="700" color={colors.muted}>{suggestedTitle}</T>
+                </View>
+              ) : rows.length > 0 ? () => (
+                <Pressable testID="location-map-button" onPress={() => setMapAt(rows[0] ? { lat: rows[0].lat, lng: rows[0].lng } : null)} style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md, backgroundColor: colors.brandPrimary, marginHorizontal: space.lg, marginTop: space.sm, borderRadius: radius.lg, minHeight: 56 }}>
+                  <Ionicons name="map" size={24} color={colors.onBrandPrimary} />
+                  <T weight="700" size={16} color={colors.onBrandPrimary}>{t("geo.choose_map")}</T>
+                </Pressable>
+              ) : undefined
+            }
             renderItem={({ item }) => (
               <Pressable testID={`location-option-${item.loc_id}`} onPress={() => pick(item)} style={({ pressed }) => ({ flexDirection: "row", gap: space.md, paddingLeft: space.lg, paddingRight: space.sm, paddingVertical: space.md, backgroundColor: pressed ? colors.surfaceTertiary : "transparent", alignItems: "center" })}>
                 <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.brandSoft, alignItems: "center", justifyContent: "center" }}>

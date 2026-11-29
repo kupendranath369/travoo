@@ -33,7 +33,7 @@ export function DateField({ label, value, onChange, marked, allowClear, testID }
         <Ionicons name="calendar-outline" size={20} color={colors.brandPrimary} />
         <View style={{ flex: 1 }}>
           <T size={12} color={colors.muted}>{label}</T>
-          <T testID={`${testID}-value`} size={15} weight="700">{value ? fmtDate(value, { weekday: "short", day: "numeric", month: "short", year: "numeric" }) : t("search.any_date")}</T>
+          <T testID={`${testID}-value`} size={15} weight="700">{value ? fmtDate(value) : t("search.any_date")}</T>
         </View>
         <Ionicons name="chevron-down" size={18} color={colors.muted} />
       </Pressable>

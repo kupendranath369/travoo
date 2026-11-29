@@ -1,17 +1,19 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
-import { View } from "react-native";
+import { ActivityIndicator, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api } from "@/src/api";
-import { DocFile, DocKind, DocPhotos } from "@/src/components/DocPhotos";
+import { api, fileUrl } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { DigiLockerModal } from "@/src/components/DigiLockerModal";
+import { DocFile, DocKind, DocPhotos } from "@/src/components/DocPhotos";
 import { useToast } from "@/src/components/toast";
-import { Btn, Card, Field, Header, Loading, T, space } from "@/src/components/ui";
+import { Btn, Card, Field, Header, Loading, T, radius, space } from "@/src/components/ui";
 import { useI18n } from "@/src/i18n";
 import { useTheme } from "@/src/theme";
 import { useOtpEnabled } from "@/src/useOtp";
+import { extractLicenceInfo, extractRCInfo, extractTextFromImage } from "@/src/utils/ocr";
 
 const EMPTY = { licence_no: "", rc_no: "", licence_expiry: "", vehicle_name: "" };
 const DMY = /^\d{2}-\d{2}-\d{4}$/;
@@ -38,8 +40,69 @@ export function DriverVerificationForm() {
   const [prof, setProf] = useState<{ files: DocFile[]; kinds: DocKind[]; missing: string[] } | null>(null);
   const [f, setF] = useState(EMPTY);
   const [busy, setBusy] = useState(false);
+  const [scanning, setScanning] = useState<string>("");
+  const [scanNote, setScanNote] = useState<string>("");
+  const [digiOpen, setDigiOpen] = useState(false);
   const [err, setErr] = useState("");
   const [fieldErr, setFieldErr] = useState<Partial<Record<keyof typeof EMPTY, string>>>({});
+
+  const scanDocument = useCallback(async (kind: string, file: { uri: string; isPdf: boolean }) => {
+    if (file.isPdf) return;
+    const isDL = kind === "licence_front" || kind === "licence_back" || kind === "licence";
+    const isRC = kind === "rc";
+    if (!isDL && !isRC) return;
+    setScanning(isDL ? "Reading Driving Licence details..." : "Reading Vehicle RC details...");
+    setScanNote("");
+    try {
+      const res = await extractTextFromImage(file.uri);
+      if (!res.text) {
+        setScanning("");
+        return;
+      }
+      const filled: string[] = [];
+      if (isDL) {
+        const info = extractLicenceInfo(res.text);
+        setF((prev) => ({
+          ...prev,
+          licence_no: info.licenceNo || prev.licence_no,
+          licence_expiry: info.expiry || prev.licence_expiry,
+        }));
+        if (info.licenceNo) {
+          filled.push("Licence No");
+          setFieldErr((e) => ({ ...e, licence_no: undefined }));
+        }
+        if (info.expiry) {
+          filled.push("Expiry Date");
+          setFieldErr((e) => ({ ...e, licence_expiry: undefined }));
+        }
+      } else if (isRC) {
+        const info = extractRCInfo(res.text);
+        setF((prev) => ({
+          ...prev,
+          rc_no: info.rcNo || prev.rc_no,
+          vehicle_name: info.vehicleName || prev.vehicle_name,
+        }));
+        if (info.rcNo) {
+          filled.push("RC No");
+          setFieldErr((e) => ({ ...e, rc_no: undefined }));
+        }
+        if (info.vehicleName) {
+          filled.push("Vehicle Name");
+          setFieldErr((e) => ({ ...e, vehicle_name: undefined }));
+        }
+      }
+      if (filled.length) {
+        const msg = `Auto-filled from photo: ${filled.join(", ")}`;
+        setScanNote(msg);
+        toast(msg);
+      } else {
+        setScanNote("Could not read text clearly — please verify or enter details below.");
+      }
+    } catch {
+      setScanNote("Could not auto-read photo — please enter details manually.");
+    }
+    setScanning("");
+  }, [toast]);
 
   const load = useCallback(async () => {
     const r = await api("/driver/profile");
@@ -91,14 +154,50 @@ export function DriverVerificationForm() {
         <Card style={{ gap: space.md }}>
           <T weight="800">1. Upload documents</T>
           <T size={12} color={colors.muted}>Driving licence (front and back), Aadhaar card and vehicle RC. JPG, PNG or PDF. Documents are stored privately and only Travoo verification staff can open them.</T>
-          <DocPhotos files={prof.files} kinds={prof.kinds} editable onChanged={() => load().catch(() => {})} />
+          <DocPhotos files={prof.files} kinds={prof.kinds} editable onChanged={() => load().catch(() => {})} onFilePicked={scanDocument} />
           <T testID="verify-photos-progress" size={12} weight="700" color={missing.length ? colors.muted : colors.success}>
             {required - missing.length} of {required} required documents uploaded
           </T>
         </Card>
 
         <Card style={{ gap: space.md }}>
-          <T weight="800">2. Enter details (as printed on your documents)</T>
+          <T weight="800">2. Enter details (auto-filled from your Driving Licence &amp; RC)</T>
+          <View style={{ flexDirection: "row", gap: space.sm }}>
+            {prof.files.find((x) => (x.kind === "licence_front" || x.kind === "licence_back" || x.kind === "licence") && x.content_type !== "application/pdf") ? (
+              <Btn
+                style={{ flex: 1 }}
+                small
+                variant="outline"
+                icon="scan-outline"
+                label="Fetch from Uploaded DL"
+                loading={!!scanning}
+                testID="verify-scan-uploaded-dl"
+                onPress={() => {
+                  const dl = prof.files.find((x) => (x.kind === "licence_front" || x.kind === "licence_back" || x.kind === "licence") && x.content_type !== "application/pdf");
+                  if (dl) scanDocument(dl.kind, { uri: fileUrl(dl.file_id), isPdf: false });
+                }}
+              />
+            ) : null}
+            <Btn
+              style={{ flex: 1 }}
+              small
+              variant="outline"
+              icon="shield-checkmark-outline"
+              label="Fetch from DigiLocker"
+              testID="verify-digilocker-button"
+              onPress={() => setDigiOpen(true)}
+            />
+          </View>
+          {scanning ? (
+            <View testID="verify-ocr-scanning" style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.sm, borderRadius: radius.md, backgroundColor: colors.brandSoft }}>
+              <ActivityIndicator size="small" color={colors.brandPrimary} />
+              <T size={12} weight="700" color={colors.brandPrimary}>{scanning}</T>
+            </View>
+          ) : scanNote ? (
+            <View testID="verify-ocr-note" style={{ padding: space.sm, borderRadius: radius.md, backgroundColor: colors.successSoft }}>
+              <T size={12} weight="700" color={colors.success}>{scanNote}</T>
+            </View>
+          ) : null}
           {fld("licence_no", "Driving Licence Number", { autoCapitalize: "characters", placeholder: "KA0120200001234" })}
           {fld("rc_no", "Vehicle RC Number", { autoCapitalize: "characters", placeholder: "KA01AB1234" })}
           {fld("licence_expiry", "Driving Licence Expiry Date", { placeholder: "DD-MM-YYYY", keyboardType: "number-pad", maxLength: 10 })}
@@ -113,6 +212,21 @@ export function DriverVerificationForm() {
         <Btn testID="verify-submit-button" label="Submit for verification" onPress={submit} loading={busy} />
         <Btn testID="verify-cancel-button" variant="ghost" label={t("common.cancel")} onPress={() => router.back()} />
       </KeyboardAwareScrollView>
+      <DigiLockerModal
+        visible={digiOpen}
+        onClose={() => setDigiOpen(false)}
+        onFetched={(data) => {
+          setF((prev) => ({
+            ...prev,
+            licence_no: data.licence_no || prev.licence_no,
+            licence_expiry: data.licence_expiry || prev.licence_expiry,
+          }));
+          setFieldErr((e) => ({ ...e, licence_no: undefined, licence_expiry: undefined }));
+          const msg = "Fetched Driving Licence details from DigiLocker";
+          setScanNote(msg);
+          toast(msg);
+        }}
+      />
     </View>
   );
 }

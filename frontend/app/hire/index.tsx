@@ -8,6 +8,7 @@ import { api, Loc, locPayload, publicPhoto } from "@/src/api";
 import { DateField } from "@/src/components/Calendar";
 import { isoDate, TimeChips } from "@/src/components/DateChips";
 import { PremiumButton, PremiumSection, ServiceChoiceCard, ServiceHero, ServiceSwitch } from "@/src/components/hire/Premium";
+import { SmartFareBox } from "@/src/components/hire/SmartFareBox";
 import { BOOK_OPTIONS, feeNote, RENT_OPTIONS, SERVICE_LABEL } from "@/src/components/LocalDriverParts";
 import { LocationField } from "@/src/components/LocationField";
 import { BookPrices } from "@/src/components/localdriver/BookPrices";
@@ -30,7 +31,7 @@ function useTaluk(loc: Loc | null) {
     setTaluk(null);
     if (!loc?.loc_id) return;
     setBusy(true);
-    api(`/hire/identify-taluk?loc_id=${encodeURIComponent(loc.loc_id)}&pickup=${encodeURIComponent(loc.name)}`)
+    api(`/hire/identify-taluk?loc_id=${encodeURIComponent(loc.loc_id)}&pickup=${encodeURIComponent(loc.name)}&lat=${loc.lat}&lng=${loc.lng}`)
       .then((r) => { setTaluk(r.subdistrict); setMethod(r.subdistrict ? r.method : "unmatched"); })
       .catch(() => setMethod("unmatched"))
       .finally(() => setBusy(false));
@@ -95,6 +96,7 @@ export default function HireScreen() {
   const [nearby, setNearby] = useState<{ rows: any[]; scope: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState("");
+  const [smartBusy, setSmartBusy] = useState(false);
   const [err, setErr] = useState("");
   const [changeTaluk, setChangeTaluk] = useState(false);
   const [manual, setManual] = useState<HomeLoc>(emptyLoc);
@@ -122,6 +124,46 @@ export default function HireScreen() {
     if (pickup) { q.set("lat", String(pickup.lat)); q.set("lng", String(pickup.lng)); }
     return q;
   };
+  const submitSmartFare = async (offerRs: number) => {
+    if (!pickup || !dest) return setErr("Enter pickup location and destination");
+    if (!date) return setErr("Choose a travel date");
+    if (!dt.taluk) return setErr("Choose the destination taluk / sub-district");
+    if (service === "book" && !vtype) return setErr("Choose a vehicle category");
+    setErr("");
+    setSmartBusy(true);
+    try {
+      const r = await api("/smart-fare/requests", {
+        body: {
+          service,
+          service_type: stype,
+          pickup: locPayload(pickup),
+          destination: locPayload(dest),
+          pickup_address: pickup.address || pickup.name,
+          drop_address: dest.address || dest.name,
+          date,
+          time,
+          hours,
+          days: bookDays,
+          ...(stype === "round_trip" && retDate ? { return_date: retDate, return_time: retTime } : {}),
+          vehicle_category: service === "book" ? (vtype || "sedan") : "",
+          vehicle_desc: vdesc.trim(),
+          passengers,
+          instructions: notes.trim(),
+          subdistrict_code: dt.taluk.code,
+          pickup_subdistrict_code: pt.taluk?.code ?? null,
+          include_nearby: true,
+          passenger_offer: offerRs,
+        },
+      });
+      toast(`Request sent to ${r.eligible_count} eligible driver${r.eligible_count === 1 ? "" : "s"}`);
+      router.push(`/hire/offers/${r.request_id}` as any);
+    } catch (e: any) {
+      setErr(e.message);
+      toast(e.message, "error");
+    }
+    setSmartBusy(false);
+  };
+
   const find = async () => {
     if (!pickup || !dest) return setErr("Enter pickup location and destination");
     if (!date) return setErr("Choose a travel date");
@@ -216,13 +258,7 @@ export default function HireScreen() {
       </PremiumSection>
       <PremiumSection icon="car-sport-outline" title={service === "book" ? "Choose your car" : "Your car"} testID="hire-vehicle-section">
       {service === "book" ? (
-        <>
-          <T size={13} weight="600" color={colors.muted}>Vehicle category</T>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
-            {["hatchback", "sedan", "suv", "muv", "any"].map((v) => <Chip key={v} testID={`hire-vcat-${v}`} label={v === "any" ? "ANY" : v.toUpperCase()} active={vtype === v} onPress={() => setVtype(v)} />)}
-          </ScrollView>
-          <BookPrices pickup={pickup} dest={dest} stype={stype} days={bookDays} vtype={vtype} onPick={setVtype} />
-        </>
+        <BookPrices pickup={pickup} dest={dest} stype={stype} days={bookDays} time={time} vtype={vtype} onPick={setVtype} />
       ) : (
         <>
           <T size={13} weight="600" color={colors.muted}>Your vehicle type (optional)</T>
@@ -233,15 +269,30 @@ export default function HireScreen() {
         </>
       )}
       </PremiumSection>
-      <PremiumSection icon="people-outline" title="Passengers & notes" testID="hire-extra-section">
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <T weight="600">{t("search.passengers")}</T>
-        <Stepper testID="hire-passengers" value={passengers} max={service === "book" ? 20 : 8} onChange={setPassengers} />
-      </View>
-      <Field testID="hire-notes" label={service === "rent" ? "Additional instructions" : "Additional requirements"} value={notes} onChangeText={setNotes} multiline maxLength={500} />
-      </PremiumSection>
       {err ? <T testID="hire-error" color={colors.error}>{err}</T> : null}
-      <PremiumButton testID="hire-find-button" icon="search" gold={service === "book"} label={t("v2.find_drivers")} onPress={find} loading={busy && !rows} />
+      <SmartFareBox
+        service={service}
+        serviceType={stype}
+        pickup={pickup}
+        dest={dest}
+        time={time}
+        hours={hours}
+        days={bookDays}
+        vehicleCategory={vtype || "sedan"}
+        onSelectVehicle={setVtype}
+        onSubmitOffer={submitSmartFare}
+        submitting={smartBusy}
+        afterRecommended={
+          <PremiumSection icon="people-outline" title="Passengers & notes" testID="hire-extra-section">
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <T weight="600">{t("search.passengers")}</T>
+              <Stepper testID="hire-passengers" value={passengers} max={service === "book" ? 20 : 8} onChange={setPassengers} />
+            </View>
+            <Field testID="hire-notes" label={service === "rent" ? "Additional instructions" : "Additional requirements"} value={notes} onChangeText={setNotes} multiline maxLength={500} />
+          </PremiumSection>
+        }
+      />
+      <Btn testID="hire-browse-direct-button" variant="ghost" small icon="people-outline" label="Or browse available drivers directly" onPress={find} loading={busy && !rows} />
       <T size={12} color={colors.muted} center>{feeNote(service)}</T>
       {rows ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: space.sm }}>

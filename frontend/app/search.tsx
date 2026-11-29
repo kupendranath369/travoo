@@ -8,7 +8,7 @@ import { api, Loc, locPayload } from "@/src/api";
 import { DateField } from "@/src/components/Calendar";
 import { LocationField } from "@/src/components/LocationField";
 import { RideCard } from "@/src/components/RideCard";
-import { Card, Chip, Empty, ErrorBox, Loading, Stepper, T, space } from "@/src/components/ui";
+import { Btn, Card, Chip, Empty, ErrorBox, Loading, Stepper, T, space } from "@/src/components/ui";
 import { inr, useI18n } from "@/src/i18n";
 import { useTheme } from "@/src/theme";
 
@@ -132,8 +132,33 @@ export default function SearchScreen() {
           ListHeaderComponent={res?.trips.length ? <T testID="search-results-count" weight="700" color={colors.muted}>{t("search.results", { n: res.trips.length })}</T> : undefined}
           renderItem={({ item }) => <RideCard trip={item} seats={seats} />}
           ListEmptyComponent={
-            <View>
-              <Empty icon="car-outline" title={date ? t("search.none") : t("search.none_any")} />
+            <View style={{ gap: space.md }}>
+              <Card testID="search-empty-request-card" style={{ alignItems: "center", gap: space.md, paddingVertical: space.xl }}>
+                <View style={{ width: 60, height: 60, borderRadius: 30, backgroundColor: colors.brandSoft, alignItems: "center", justifyContent: "center" }}>
+                  <Ionicons name="car-outline" size={30} color={colors.brandPrimary} />
+                </View>
+                <T testID="search-no-rides-title" size={19} weight="800" center>No rides available</T>
+                <T size={13} color={colors.muted} center style={{ maxWidth: 300 }}>
+                  Create a ride request and get notified when a matching ride becomes available.
+                </T>
+                <Btn
+                  testID="search-request-ride-button"
+                  icon="notifications-outline"
+                  label="Request a Ride"
+                  style={{ alignSelf: "stretch" }}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/request-ride" as any,
+                      params: {
+                        ...(from ? { from: JSON.stringify(from) } : {}),
+                        ...(to ? { to: JSON.stringify(to) } : {}),
+                        ...(date ? { date } : {}),
+                        seats: String(seats),
+                      },
+                    })
+                  }
+                />
+              </Card>
               {res?.alternative_dates.length ? (
                 <Card style={{ gap: space.sm }}>
                   <T weight="700">{t("search.alt")}</T>

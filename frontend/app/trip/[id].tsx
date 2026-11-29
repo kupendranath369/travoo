@@ -20,7 +20,7 @@ export default function TripScreen() {
   const { id, seats: s0 } = useLocalSearchParams<{ id: string; seats?: string }>();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { t, fmtDate } = useI18n();
+  const { t, fmtDate, fmtTime } = useI18n();
   const router = useRouter();
   const toast = useToast();
   const [trip, setTrip] = useState<any>(null);
@@ -77,16 +77,16 @@ export default function TripScreen() {
       <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: insets.bottom + space.xl }}>
         <Card style={{ gap: space.md }}>
           <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-            <T weight="700" color={colors.muted}>{fmtDate(trip.date, { weekday: "long", day: "numeric", month: "long" })}</T>
+            <T weight="700" color={colors.muted}>{fmtDate(trip.date, { weekday: "short", day: "2-digit", month: "short", year: "numeric" })}</T>
             <Badge testID="trip-status" label={t(`status.${trip.status}`)} tone={statusTone(trip.status)} />
           </View>
           {[
-            [trip.time, trip.origin, trip.pickup_point, colors.brandPrimary],
+            [fmtTime(trip.time), trip.origin, trip.pickup_point, colors.brandPrimary],
             ...trip.stops.map((s: any) => ["", s, t("trip.stops"), colors.muted]),
-            [trip.arrival_time, trip.destination, trip.drop_point, colors.brandTertiary],
+            [fmtTime(trip.arrival_time), trip.destination, trip.drop_point, colors.brandTertiary],
           ].map(([tm, l, sub, c]: any, i: number) => (
             <View key={i} style={{ flexDirection: "row", gap: space.md }}>
-              <T weight="800" style={{ width: 48 }}>{tm}</T>
+              <T weight="800" style={{ width: 76 }}>{tm}</T>
               <Ionicons name={i === 0 ? "radio-button-on" : "location"} size={18} color={c} />
               <View style={{ flex: 1 }}>
                 <T weight="800">{l.name}</T>

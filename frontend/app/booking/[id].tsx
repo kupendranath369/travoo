@@ -18,7 +18,7 @@ export default function BookingScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { t, fmtDate } = useI18n();
+  const { t, fmtDate, fmtTime } = useI18n();
   const router = useRouter();
   const toast = useToast();
   const [b, setB] = useState<any>(null);
@@ -113,7 +113,7 @@ export default function BookingScreen() {
 
   const share = () =>
     Share.share({
-      message: `Travoo trip ${b.booking_id}\n${b.route}\n${b.date} ${b.time} (from ${trip.pickup_point})\nDriver: ${b.driver.name}, ${trip.vehicle.make} ${trip.vehicle.model}\nStatus: ${b.status}`,
+      message: `Travoo trip ${b.booking_id}\n${b.route}\n${fmtDate(b.date)} · ${fmtTime(b.time)} (from ${trip.pickup_point})\nDriver: ${b.driver.name}, ${trip.vehicle.make} ${trip.vehicle.model}\nStatus: ${b.status}`,
     });
 
   return (
@@ -134,7 +134,7 @@ export default function BookingScreen() {
           </View>
           <View style={{ height: 1, backgroundColor: colors.divider }} />
           <T size={18} weight="800">{b.route}</T>
-          <T color={colors.muted}>{fmtDate(b.date, { weekday: "long", day: "numeric", month: "long" })} · {b.time} → {trip.arrival_time}</T>
+          <T color={colors.muted}>{fmtDate(b.date, { weekday: "short", day: "2-digit", month: "short", year: "numeric" })} · {fmtTime(b.time)} → {fmtTime(trip.arrival_time)}</T>
           <T size={13}>{t("trip.pickup")}: <T weight="700" size={13}>{trip.pickup_point}</T></T>
           <T size={13}>{t("trip.drop")}: <T weight="700" size={13}>{trip.drop_point}</T></T>
           <T size={13}>{t("trip.vehicle")}: {trip.vehicle.make} {trip.vehicle.model} {trip.vehicle.color ? `(${trip.vehicle.color})` : ""}</T>

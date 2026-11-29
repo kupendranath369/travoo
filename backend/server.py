@@ -36,6 +36,14 @@ except ImportError:
     ImageContent = LlmChat = StreamDone = TextDelta = UserMessage = None
 from geo import GEO_INDEXES, LOC_OUT, circle, get_router, haversine, loc_doc
 from lgd import LGD_INDEXES, identify as lgd_identify, import_lgd as lgd_import, sub_label as lgd_sub_label
+from ride_requests import (
+    RIDE_REQUEST_INDEXES,
+    flag_request_reactivatable,
+    get_ride_request_router,
+    mark_request_booked,
+    process_trip_matches,
+)
+from smart_fare import SMART_FARE_INDEXES, get_smart_fare_router
 from seed_data import PLACES, POPULAR_ROUTES, STATES
 
 ROOT_DIR = Path(__file__).parent
@@ -121,7 +129,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "driver_verification_events": [IndexModel([("user_id", ASCENDING), ("at", DESCENDING)], name="user_time")],
     "driver_documents": [IndexModel([("user_id", ASCENDING)], name="uid")],
 }
-for _c, _m in GEO_INDEXES.items():
+for _c, _m in {**GEO_INDEXES, **RIDE_REQUEST_INDEXES, **SMART_FARE_INDEXES}.items():
     INDEXES[_c] = INDEXES.get(_c, []) + _m
 
 
@@ -242,30 +250,59 @@ async def admin_alert(kind: str, title: str, ref: Optional[str] = None, extra: O
 
 def email_shell(title: str, body_html: str) -> str:
     return (
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f6fb;padding:24px 12px">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f7fa;padding:24px 12px">'
         '<tr><td align="center"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        'style="max-width:480px;background:#ffffff;border-radius:14px;padding:28px;font-family:Arial,Helvetica,sans-serif;color:#1a1f36">'
-        '<tr><td style="font-size:26px;font-weight:800;color:#1565d8;letter-spacing:0.5px;padding-bottom:4px">travoo</td></tr>'
-        '<tr><td style="font-size:12px;color:#f28c28;font-weight:bold;padding-bottom:20px">Enjoy Your Ride</td></tr>'
+        'style="max-width:480px;background:#ffffff;border-radius:14px;padding:28px;font-family:Arial,Helvetica,sans-serif;color:#0b1d33">'
+        '<tr><td style="font-size:26px;font-weight:800;color:#0b1d33;letter-spacing:0.5px;padding-bottom:4px">Trav<span style="color:#129a63">o</span><span style="color:#e8a317">o</span></td></tr>'
+        '<tr><td style="font-size:12px;color:#129a63;font-weight:bold;padding-bottom:20px">Your Journey, Shared</td></tr>'
         f'<tr><td style="font-size:20px;font-weight:bold;padding-bottom:12px">{title}</td></tr>'
         f'{body_html}'
-        '<tr><td style="font-size:12px;color:#9ca3af;padding-top:24px;border-top:1px solid #eef0f4">'
+        '<tr><td style="font-size:12px;color:#64748b;padding-top:24px;border-top:1px solid #e2e8f0">'
         'Sent by Travoo. We will never ask for your password by email.</td></tr>'
         '</table></td></tr></table>'
     )
 
 
-async def notify_driver_status_email(uid: str, decision: str, note: str):
-    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "email": 1, "name": 1})
-    if not u or not u.get("email") or not email_configured():
+async def notify_registration_email(email: str, name: str):
+    if not email:
         return
-    msgs = {"approved": ("You're verified on Travoo", "Your documents were approved. You can now publish rides."),
-            "rejected": ("Your Travoo verification was rejected", "Your documents could not be approved."),
-            "resubmit": ("Please resubmit your Travoo documents", "Some documents need to be uploaded again.")}
-    subject, line = msgs[decision]
-    reason = f'<tr><td style="font-size:14px;padding-bottom:12px"><b>Reason:</b> {html_escape(note)}</td></tr>' if note else ""
-    html = email_shell(html_escape(subject), f'<tr><td style="font-size:15px;line-height:22px;padding-bottom:12px">Hi {html_escape(u.get("name") or "there")}, {line}</td></tr>{reason}'
-                       '<tr><td style="font-size:14px;color:#6b7280">Open the Travoo app → Driver verification to see details.</td></tr>')
+    subject = "Welcome to Travoo — Registration Confirmed"
+    body = (
+        f'<tr><td style="font-size:15px;line-height:22px;padding-bottom:12px">'
+        f'Hi {html_escape(name or "there")}, welcome to <b>Travoo</b>! Your account has been successfully registered with <b>{html_escape(email)}</b>.</td></tr>'
+        '<tr><td style="font-size:14px;line-height:22px;color:#475569;padding-bottom:16px">'
+        'You can now find carpool rides, book a car with a verified driver, or register as a Travoo driver across India.</td></tr>'
+        '<tr><td style="font-size:13px;color:#64748b">Open the Travoo app anytime to start your journey.</td></tr>'
+    )
+    html = email_shell("Registration Confirmed", body)
+    await send_email_quietly(to=email, subject=subject, html=html)
+
+
+async def notify_driver_status_email(uid: str, decision: str, note: str, program: str = "Travoo Driver"):
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "email": 1, "name": 1})
+    if not u or not u.get("email"):
+        return
+    msgs = {
+        "approved": (
+            f"Your {program} Documents Are Verified!",
+            "Great news — your driving licence and verification documents have been approved. You are now a verified driver on Travoo and can start accepting rides and bookings.",
+        ),
+        "rejected": (
+            f"Update on your {program} verification",
+            "Your submitted driver documents could not be approved at this time.",
+        ),
+        "resubmit": (
+            f"Please resubmit your {program} documents",
+            "Some of your driver documents need to be re-uploaded so we can complete your verification.",
+        ),
+    }
+    subject, line = msgs.get(decision, msgs["approved"])
+    reason = f'<tr><td style="font-size:14px;padding-bottom:12px"><b>Note from Travoo:</b> {html_escape(note)}</td></tr>' if note else ""
+    html = email_shell(
+        html_escape(subject),
+        f'<tr><td style="font-size:15px;line-height:22px;padding-bottom:12px">Hi {html_escape(u.get("name") or "there")}, {line}</td></tr>{reason}'
+        '<tr><td style="font-size:14px;color:#64748b">Open the Travoo app to view your driver status and start driving.</td></tr>',
+    )
     await send_email_quietly(to=u["email"], subject=subject, html=html)
 
 
@@ -533,6 +570,7 @@ async def register(body: RegisterIn):
         raise HTTPException(409, "Email already registered")
     user = await db.users.find_one({"user_id": doc["user_id"]}, USER_PRIVATE)
     await admin_alert("registration", f"New registration: {doc['name']}", doc["user_id"])
+    asyncio.create_task(notify_registration_email(doc["email"], doc["name"]))
     return {"token": make_token(doc["user_id"]), "user": user}
 
 
@@ -1153,6 +1191,7 @@ async def submit_verification(body: VerificationIn, user: dict = Depends(get_use
                       f"{'Documents resubmitted' if resub else 'New driver verification'}: {user.get('name')}", user["user_id"])
     if status == "approved":
         await notify(user["user_id"], "driver_approved", {})
+        asyncio.create_task(notify_driver_status_email(user["user_id"], "approved", ""))
     await audit(user["user_id"], "driver.submit", user["user_id"], {"status": status})
     return {"status": status}
 
@@ -1419,6 +1458,8 @@ async def create_trip(body: TripIn, user: dict = Depends(get_user)):
         trips.append(rt)
     await db.trips.insert_many(trips)
     await audit(user["user_id"], "trip.create", trip["trip_id"])
+    for _t in trips:
+        await process_trip_matches(db, _t, notify, enrich_trips)
     return await db.trips.find_one({"trip_id": trip["trip_id"]}, TRIP_OUT)
 
 
@@ -1589,6 +1630,7 @@ async def cancel_booking_record(b: dict, by: str, reason: str, refund_note: str 
     if was_confirmed:
         await db.trips.update_one({"trip_id": b["trip_id"]}, {"$inc": {"seats_available": b["seats"]}})
         await ledger(b["driver_id"], b, "expected_reversed", -b["fare_total"])
+        await flag_request_reactivatable(db, b["booking_id"])
     return True
 
 
@@ -1679,6 +1721,7 @@ async def create_booking(body: BookingIn, user: dict = Depends(get_user)):
         await ledger(trip["driver_id"], b, "expected", b["fare_total"])
         await notify(trip["driver_id"], "new_booking", {"route": b["route"]}, b["booking_id"])
         await notify(user["user_id"], "booking_confirmed", {"route": b["route"]}, b["booking_id"])
+        await mark_request_booked(db, user["user_id"], trip["trip_id"], b["booking_id"])
     else:
         await notify(trip["driver_id"], "booking_request", {"route": b["route"]}, b["booking_id"])
     await admin_alert("booking", f"New booking {b['booking_id']} · {b['route']}", b["booking_id"])
@@ -1739,6 +1782,7 @@ async def accept_booking(bid: str, user: dict = Depends(get_user)):
         raise HTTPException(409, "Booking changed, please refresh")
     await ledger(b["driver_id"], b, "expected", b["fare_total"])
     await notify(b["passenger_id"], "booking_confirmed", {"route": b["route"]}, bid)
+    await mark_request_booked(db, b["passenger_id"], b["trip_id"], bid)
     return {"ok": True}
 
 
@@ -2954,6 +2998,7 @@ async def pro_register(body: ProDriverIn, user: dict = Depends(get_user)):
         await db.vehicles.update_many({"vehicle_id": {"$in": pending}}, {"$set": {"commercial_status": "pending", "commercial_requested_at": now()}})
     if status == "approved":
         await notify(uid, "driver_approved", {})
+        asyncio.create_task(notify_driver_status_email(uid, "approved", "", program="Local Driver"))
     await audit(uid, "pro.submit", uid, {"status": status, "resubmission": bool(existing)})
     return {"status": status}
 
@@ -3199,17 +3244,52 @@ async def subdistrict_doc(code: str) -> dict:
 
 
 @api.get("/hire/identify-taluk")
-async def hire_identify_taluk(loc_id: str = Query(max_length=120), pickup: str = Query("", max_length=150)):
-    """Pickup place -> LGD state/district/taluk using the stored geocode, a fresh reverse geocode and the LGD names."""
+async def hire_identify_taluk(
+    loc_id: str = Query(max_length=120),
+    pickup: str = Query("", max_length=150),
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+):
+    """Place -> LGD state/district/taluk using stored geocode, reverse geocode fallback, and LGD matching."""
     loc = await db.locations.find_one({"loc_id": loc_id}, {"_id": 0})
     if not loc:
-        raise HTTPException(404, "Pickup place not found")
+        if lat is None or lng is None:
+            m = re.match(r"^pin_(-?\d+(?:\.\d+)?)_(-?\d+(?:\.\d+)?)$", loc_id)
+            if m:
+                lat, lng = float(m.group(1)), float(m.group(2))
+        if lat is not None and lng is not None:
+            loc = {"loc_id": loc_id, "name": pickup, "lat": lat, "lng": lng, "state": "", "district": "", "sub_district": "", "locality": ""}
+        else:
+            return {"subdistrict": None, "confidence": "none", "method": "unmatched"}
     hint = loc.get("sub_district") or ""
-    rev = await geo_router.nominatim_reverse(loc["lat"], loc["lng"], 14) if not hint else None
-    if rev:
+    rev = None
+    if not hint or not loc.get("district") or not loc.get("state"):
+        try:
+            rev = await geo_router.nominatim_reverse(loc["lat"], loc["lng"], 14)
+        except Exception:
+            rev = None
+    if rev and not hint:
         hint = rev.get("sub_district") or ""
+    state = loc.get("state") or (rev or {}).get("state") or ""
+    district = loc.get("district") or (rev or {}).get("district") or ""
     names = [pickup.split(",")[0], loc.get("name", ""), (rev or {}).get("name", ""), loc.get("locality", "")]
-    res = await lgd_identify(db, state=loc.get("state", ""), district=loc.get("district", ""), sub_hint=hint, place_names=[n for n in names if n])
+    res = await lgd_identify(db, state=state, district=district, sub_hint=hint, place_names=[n for n in names if n])
+    if not res and district:
+        # Fallback: match the district in LGD and return its primary sub-district (e.g. Mangalore -> Dakshina Kannada)
+        from lgd import norm as lgd_norm
+        dn = lgd_norm(district)
+        st_doc = await db.lgd_states.find_one({"norm": lgd_norm(state)}, {"_id": 0}) if state else None
+        q_dist = {"state_code": st_doc["code"]} if st_doc else {}
+        dist_doc = await db.lgd_districts.find_one({**q_dist, "norm": dn}, {"_id": 0})
+        if not dist_doc and dn:
+            async for drow in db.lgd_districts.find(q_dist, {"_id": 0}):
+                if drow["norm"].startswith(dn[:5]) or dn in drow["norm"] or drow["norm"] in dn:
+                    dist_doc = drow
+                    break
+        if dist_doc:
+            sd = await db.lgd_subdistricts.find_one({"district_code": dist_doc["code"]}, {"_id": 0, "norm": 0})
+            if sd:
+                res = {"subdistrict": sd, "confidence": "medium", "method": "district_fallback"}
     if not res:
         return {"subdistrict": None, "confidence": "none", "method": "unmatched"}
     if res.get("subdistrict"):
@@ -3884,6 +3964,7 @@ async def admin_review_pro(uid: str, body: ProReviewIn, admin: dict = Depends(ge
     if not r.modified_count:
         raise HTTPException(400, "Only submitted local-driver profiles can be reviewed")
     await notify(uid, "driver_approved" if body.decision == "approved" else "driver_rejected", {})
+    asyncio.create_task(notify_driver_status_email(uid, body.decision, body.note.strip(), program="Local Driver"))
     await audit(admin["user_id"], f"pro.{body.decision}", uid, {"note": body.note, "items": body.items})
     return {"ok": True}
 
@@ -4051,8 +4132,15 @@ async def migrate_local_drivers():
 
 
 geo_router = get_router(db, get_admin)
+ride_request_router = get_ride_request_router(db, get_user, get_admin, notify, enrich_trips, audit)
+smart_fare_router = get_smart_fare_router(
+    db, get_user, get_admin, notify, audit, geo_router,
+    subdistrict_doc, taluk_snap, request_shape, eligible_local_drivers, trip_area, nearby_area, ledger,
+)
 app.include_router(api)
 app.include_router(geo_router)
+app.include_router(ride_request_router)
+app.include_router(smart_fare_router)
 
 
 @app.middleware("http")

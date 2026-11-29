@@ -1,5 +1,5 @@
 import Ionicons from "@react-native-vector-icons/ionicons";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Switch, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
@@ -33,11 +33,13 @@ export default function OfferScreen() {
   const { t } = useI18n();
   const { user, refresh } = useAuth();
   const router = useRouter();
+  const { request_id } = useLocalSearchParams<{ request_id?: string }>();
   const toast = useToast();
   const [vehicles, setVehicles] = useState<any[] | null>(null);
   const [o, setO] = useState<Loc | null>(null);
   const [d, setD] = useState<Loc | null>(null);
   const [stops, setStops] = useState<Loc[]>([]);
+  const [routeCities, setRouteCities] = useState<Loc[]>([]);
   const [stopOpen, setStopOpen] = useState(false);
   const [pickup, setPickup] = useState("");
   const [drop, setDrop] = useState("");
@@ -74,6 +76,27 @@ export default function OfferScreen() {
     }, [refresh]),
   );
 
+  // Pre-fill Offer a Ride when driver taps "Offer a Ride" on a passenger demand notification
+  useEffect(() => {
+    if (!request_id) return;
+    api(`/ride-requests/${request_id}/driver-view`)
+      .then((req) => {
+        if (req.origin) setO(req.origin);
+        if (req.destination) setD(req.destination);
+        if (req.pickup_address) setPickup(req.pickup_address);
+        if (req.drop_address) setDrop(req.drop_address);
+        if (req.date) setDate(req.date);
+        if (req.time) setTime(req.time);
+        if (req.seats) setSeats(Math.max(1, Math.min(8, Number(req.seats))));
+        if (req.preferred_price) {
+          setPrice(String(req.preferred_price));
+          setPriceTouched(true);
+        }
+        toast("Pre-filled from passenger ride request — review & edit before publishing");
+      })
+      .catch(() => {});
+  }, [request_id, toast]);
+
   const est = useMemo(() => {
     if (!o || !d) return null;
     const pts = [o, ...stops, d];
@@ -100,6 +123,12 @@ export default function OfferScreen() {
     const pts = [o, ...stops, d].map((p) => `${p.lat},${p.lng}`).join(";");
     api(`/geo/route?points=${pts}`).then(setRoutes).catch(() => setRoutes(null));
   }, [o, d, stops]);
+  useEffect(() => {
+    if (!o || !d) return setRouteCities([]);
+    api<{ cities: Loc[] }>(`/geo/route-cities?from_lat=${o.lat}&from_lng=${o.lng}&to_lat=${d.lat}&to_lng=${d.lng}`)
+      .then((r) => setRouteCities(r.cities ?? []))
+      .catch(() => setRouteCities([]));
+  }, [o, d]);
   useEffect(() => {
     api("/settings").then((s) => setRules(s.pricing)).catch(() => {});
   }, []);
@@ -313,7 +342,14 @@ export default function OfferScreen() {
           </>
         )}
       </KeyboardAwareScrollView>
-      <LocationSearchModal visible={stopOpen} title={t("offer.add_stop")} onClose={() => setStopOpen(false)} onSelect={(l) => { setStops([...stops, l]); setStopOpen(false); }} />
+      <LocationSearchModal
+        visible={stopOpen}
+        title={t("offer.add_stop")}
+        suggested={routeCities.filter((c) => !stops.some((s) => s.loc_id === c.loc_id || s.name.toLowerCase() === c.name.toLowerCase()))}
+        suggestedTitle="Main cities along your route"
+        onClose={() => setStopOpen(false)}
+        onSelect={(l) => { setStops([...stops, l]); setStopOpen(false); }}
+      />
       <MapPicker visible={!!pin} title={pin?.kind === "drop" ? t("offer.drop") : t("offer.pickup")}
         initial={pinInitial}
         onClose={() => setPin(null)}

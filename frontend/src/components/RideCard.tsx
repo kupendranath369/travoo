@@ -12,7 +12,7 @@ export const fmtDur = (m: number) => `${Math.floor(m / 60)}h ${String(m % 60).pa
 
 export function RideCard({ trip, seats = 1 }: { trip: any; seats?: number }) {
   const { colors } = useTheme();
-  const { t, fmtDate } = useI18n();
+  const { t, fmtDate, fmtTime } = useI18n();
   const router = useRouter();
   const v = trip.vehicle || {};
   return (
@@ -25,11 +25,11 @@ export function RideCard({ trip, seats = 1 }: { trip: any; seats?: number }) {
         </View>
         <View style={{ flex: 1, gap: space.md }}>
           <View>
-            <T size={16} weight="800">{trip.time} · {trip.origin.name}</T>
+            <T size={16} weight="800">{fmtTime(trip.time)} · {trip.origin.name}</T>
             <T size={12} color={colors.muted} numberOfLines={1}>{trip.pickup_point}</T>
           </View>
           <View>
-            <T size={16} weight="800">{trip.arrival_time} · {trip.destination.name}</T>
+            <T size={16} weight="800">{fmtTime(trip.arrival_time)} · {trip.destination.name}</T>
             <T size={12} color={colors.muted} numberOfLines={1}>{trip.drop_point}</T>
           </View>
         </View>

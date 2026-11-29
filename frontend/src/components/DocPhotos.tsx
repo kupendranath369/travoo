@@ -39,7 +39,19 @@ async function compress(asset: ImagePicker.ImagePickerAsset): Promise<Picked> {
 const isNetworkError = (e: any) => /network|timed out|connection|failed to fetch/i.test(String(e?.message ?? e));
 
 /** Driver verification uploader: camera, gallery or PDF, preview before upload, progress, retry, replace and delete. */
-export function DocPhotos({ files, kinds, editable, onChanged }: { files: DocFile[]; kinds: DocKind[]; editable: boolean; onChanged: () => void }) {
+export function DocPhotos({
+  files,
+  kinds,
+  editable,
+  onChanged,
+  onFilePicked,
+}: {
+  files: DocFile[];
+  kinds: DocKind[];
+  editable: boolean;
+  onChanged: () => void;
+  onFilePicked?: (kind: string, file: { uri: string; isPdf: boolean }) => void;
+}) {
   const { colors } = useTheme();
   const toast = useToast();
   const insets = useSafeAreaInsets();
@@ -52,6 +64,7 @@ export function DocPhotos({ files, kinds, editable, onChanged }: { files: DocFil
   const close = () => { setSheet(null); setPerm(null); setPicked(null); };
 
   const doUpload = async (kind: string, f: Picked) => {
+    onFilePicked?.(kind, { uri: f.uri, isPdf: f.isPdf });
     setFailed((x) => { const n = { ...x }; delete n[kind]; return n; });
     setProgress((x) => ({ ...x, [kind]: 0 }));
     let lastErr: any;

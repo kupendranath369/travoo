@@ -11,7 +11,7 @@ const parse = (v: string) => {
   return { h12: hh % 12 === 0 ? 12 : hh % 12, m: mm, pm: hh >= 12 };
 };
 const to24 = (h12: number, m: number, pm: boolean) => `${String((h12 % 12) + (pm ? 12 : 0)).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
-export const formatClock = (v: string) => { const p = parse(v); return `${p.h12}:${String(p.m).padStart(2, "0")} ${p.pm ? "PM" : "AM"}`; };
+export const formatClock = (v: string) => { const p = parse(v); return `${String(p.h12).padStart(2, "0")}:${String(p.m).padStart(2, "0")} ${p.pm ? "PM" : "AM"}`; };
 
 const PRESETS: [string, string][] = [["06:00", "6 AM"], ["09:00", "9 AM"], ["12:00", "Noon"], ["15:00", "3 PM"], ["18:00", "6 PM"], ["21:00", "9 PM"]];
 

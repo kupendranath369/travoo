@@ -5,6 +5,7 @@ import React from "react";
 import { Pressable, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 
+import { HireDriverArt } from "@/src/components/HireDriverArt";
 import { IconName, T, radius, space } from "@/src/components/ui";
 import { useTheme } from "@/src/theme";
 
@@ -43,38 +44,55 @@ export function Points({ items, light, testID }: { items: string[]; light?: bool
   );
 }
 
-/** Photo hero shown at the top of Rent a Driver / Book Car. */
+/** Hero card shown at the top of Rent a Driver (animated chauffeur art, no photo) / Book a Car. */
 export function ServiceHero({ service }: { service: Svc }) {
   const s = SVC[service];
+  const hasPhoto = service !== "rent";
   return (
     <Animated.View key={service} entering={FadeInDown.duration(450)} testID={`hire-hero-${service}`}
-      style={{ height: 270, borderRadius: 28, overflow: "hidden", shadowColor: "#0E2A4F", shadowOpacity: 0.25, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: 8 }}>
-      <Image source={s.img} style={{ position: "absolute", width: "100%", height: "100%" }} contentFit="cover" transition={250} />
-      <LinearGradient colors={navyFade} locations={[0.3, 0.62, 1]} style={{ position: "absolute", width: "100%", height: "100%" }} />
+      style={{ minHeight: hasPhoto ? 270 : 196, borderRadius: 28, overflow: "hidden", backgroundColor: "#0B1D33", shadowColor: "#0B1D33", shadowOpacity: 0.22, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: 8 }}>
+      {hasPhoto ? (
+        <>
+          <Image source={s.img} style={{ position: "absolute", width: "100%", height: "100%" }} contentFit="cover" transition={250} />
+          <LinearGradient colors={navyFade} locations={[0.3, 0.62, 1]} style={{ position: "absolute", width: "100%", height: "100%" }} />
+        </>
+      ) : (
+        <LinearGradient colors={["#0E2744", "#0B1D33", "#09252E"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: "absolute", width: "100%", height: "100%" }} />
+      )}
       <View style={{ flex: 1, justifyContent: "flex-end", padding: space.lg, gap: space.sm }}>
-        <GoldBadge icon={s.icon} size={52} />
-        <T testID="hire-hero-title" size={26} weight="800" color="#FFFFFF">{s.title}</T>
-        <T size={13} color="rgba(255,255,255,0.88)">{s.line}</T>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
+          <View style={{ flex: 1, gap: 4 }}>
+            <T testID="hire-hero-title" size={26} weight="800" color="#FFFFFF">{s.title}</T>
+            <T size={13} color="rgba(255,255,255,0.88)">{s.line}</T>
+          </View>
+          {!hasPhoto ? <HireDriverArt size={78} /> : null}
+        </View>
         <Points items={s.points} light />
       </View>
     </Animated.View>
   );
 }
 
-/** Large photo card on the service chooser. */
+/** Card on the service chooser (animated chauffeur art for Rent a Driver, no photo). */
 export function ServiceChoiceCard({ service, onPress, delay = 0 }: { service: Svc; onPress: () => void; delay?: number }) {
   const { colors } = useTheme();
   const s = SVC[service];
+  const hasPhoto = service !== "rent";
   return (
     <Animated.View entering={FadeInDown.delay(delay).duration(450)}>
       <Pressable testID={`hire-choose-${service}`} onPress={onPress}
         style={({ pressed }) => ({ borderRadius: 28, backgroundColor: colors.surfaceSecondary, overflow: "hidden", transform: [{ scale: pressed ? 0.98 : 1 }],
-          shadowColor: "#0E2A4F", shadowOpacity: 0.12, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 5 })}>
-        <View style={{ height: 170 }}>
-          <Image source={s.img} style={{ width: "100%", height: "100%" }} contentFit="cover" />
-          <LinearGradient colors={["rgba(250,246,238,0)", colors.surfaceSecondary]} locations={[0.55, 1]} style={{ position: "absolute", width: "100%", height: "100%" }} />
-        </View>
-        <View style={{ alignItems: "center", marginTop: -34 }}><GoldBadge icon={s.icon} size={64} /></View>
+          shadowColor: "#0B1D33", shadowOpacity: 0.12, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 5 })}>
+        {hasPhoto ? (
+          <View style={{ height: 170 }}>
+            <Image source={s.img} style={{ width: "100%", height: "100%" }} contentFit="cover" />
+            <LinearGradient colors={["rgba(250,246,238,0)", colors.surfaceSecondary]} locations={[0.55, 1]} style={{ position: "absolute", width: "100%", height: "100%" }} />
+          </View>
+        ) : (
+          <View style={{ alignItems: "center", paddingTop: space.lg }}>
+            <HireDriverArt size={74} />
+          </View>
+        )}
         <View style={{ padding: space.lg, paddingTop: space.sm, gap: space.md }}>
           <View style={{ alignItems: "center", gap: 4 }}>
             <T size={22} weight="800" center>{s.title}</T>
@@ -113,8 +131,7 @@ export function ServiceSwitch({ value, onChange }: { value: Svc; onChange: (s: S
         return (
           <Pressable key={s} testID={`hire-service-tab-${s}`} onPress={() => onChange(s)} style={{ flex: 1, height: 44, borderRadius: radius.pill, overflow: "hidden" }}>
             {on ? <LinearGradient colors={[colors.brandPrimary, "#1C4275"]} style={{ position: "absolute", width: "100%", height: "100%" }} /> : null}
-            <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }}>
-              <Ionicons name={SVC[s].icon} size={16} color={on ? colors.brandTertiary : colors.muted} />
+            <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
               <T weight="700" size={14} color={on ? "#FFFFFF" : colors.onSurface}>{SVC[s].title}</T>
             </View>
           </Pressable>

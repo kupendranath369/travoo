@@ -13,7 +13,7 @@ const TABS = [["upcoming", "Upcoming"], ["done", "Completed"], ["carpool", "Carp
 /** Driver mode "Trips" tab: local-driver trips (as driver) and published carpool rides. */
 export default function DriverTripsTab() {
   const { colors } = useTheme();
-  const { fmtDate } = useI18n();
+  const { fmtDate, fmtTime } = useI18n();
   const { user } = useAuth();
   const router = useRouter();
   const [tab, setTab] = useState<string>("upcoming");
@@ -42,7 +42,7 @@ export default function DriverTripsTab() {
                 <T weight="800" style={{ flex: 1 }} numberOfLines={1}>{item.origin.name} → {item.destination.name}</T>
                 <Badge label={item.status} tone={statusTone(item.status)} />
               </View>
-              <T size={13} color={colors.muted}>{fmtDate(item.date)} · {item.time} · {item.seats_total - item.seats_available}/{item.seats_total} seats · {inr(item.price)}/seat</T>
+              <T size={13} color={colors.muted}>{fmtDate(item.date)} · {fmtTime(item.time)} · {item.seats_total - item.seats_available}/{item.seats_total} seats · {inr(item.price)}/seat</T>
             </Card>
           ) : (
             <Card testID={`trips-hire-${item.booking_id}`} onPress={() => router.push(`/hire/${item.booking_id}`)} style={{ gap: space.xs }}>
@@ -50,7 +50,7 @@ export default function DriverTripsTab() {
                 <T weight="800" style={{ flex: 1 }} numberOfLines={1}>{item.route}</T>
                 <Badge label={item.status} tone={statusTone(item.status)} />
               </View>
-              <T size={13} color={colors.muted}>{fmtDate(item.date)} · {item.time} · {item.service === "book" ? "Book a Car" : "Rent a Driver"} · {item.hours} h</T>
+              <T size={13} color={colors.muted}>{fmtDate(item.date)} · {fmtTime(item.time)} · {item.service === "book" ? "Book a Car" : "Rent a Driver"} · {item.hours} h</T>
               <T weight="800" color={colors.success}>{inr(item.service_fee)}</T>
             </Card>
           )} />

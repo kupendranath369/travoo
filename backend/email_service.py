@@ -1,8 +1,14 @@
-"""Transactional email via Emergent's managed email integration (EMERGENT_EMAIL_KEY + EMAIL_FROM_NAME)."""
+"""Transactional email via SMTP (Gmail/custom SMTP) or Emergent's managed email integration."""
+import asyncio
 import ipaddress
 import logging
 import os
 import re
+import smtplib
+import uuid
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.utils import formataddr
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
@@ -24,8 +30,49 @@ class EmailSendFailed(Exception):
     pass
 
 
-def email_configured() -> bool:
+def _smtp_configured() -> bool:
+    return bool(os.environ.get("SMTP_HOST", "").strip() and os.environ.get("SMTP_USER", "").strip() and os.environ.get("SMTP_PASS", "").strip())
+
+
+def _emergent_configured() -> bool:
     return bool(os.environ.get("EMERGENT_EMAIL_KEY", "").strip() and os.environ.get("EMAIL_FROM_NAME", "").strip())
+
+
+def email_configured() -> bool:
+    return _smtp_configured() or _emergent_configured()
+
+
+def _send_smtp_sync(to: str, subject: str, html: str, text: str = "") -> str:
+    host = os.environ["SMTP_HOST"].strip()
+    port = int(os.environ.get("SMTP_PORT", "587").strip() or "587")
+    user = os.environ["SMTP_USER"].strip()
+    password = os.environ["SMTP_PASS"].strip()
+    from_name = os.environ.get("EMAIL_FROM_NAME", "Travoo").strip() or "Travoo"
+    from_addr = os.environ.get("EMAIL_FROM", "").strip() or user
+    reply_to = os.environ.get("EMAIL_REPLY_TO", "").strip()
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = formataddr((from_name, from_addr))
+    msg["To"] = to
+    if reply_to:
+        msg["Reply-To"] = reply_to
+    plain = text or re.sub(r"<[^>]+>", " ", html)
+    msg.attach(MIMEText(plain, "plain", "utf-8"))
+    msg.attach(MIMEText(html, "html", "utf-8"))
+
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=20) as srv:
+            srv.login(user, password)
+            srv.sendmail(from_addr, [to], msg.as_string())
+    else:
+        with smtplib.SMTP(host, port, timeout=20) as srv:
+            srv.ehlo()
+            srv.starttls()
+            srv.ehlo()
+            srv.login(user, password)
+            srv.sendmail(from_addr, [to], msg.as_string())
+    return f"smtp_{uuid.uuid4().hex[:12]}"
 
 
 _SHORTENERS = ("bit.ly", "tinyurl.com", "t.co", "is.gd", "cutt.ly", "goo.gl", "rebrand.ly")
@@ -102,15 +149,24 @@ def _assert_safe_email(subject: str, html: str) -> None:
 
 
 async def send_email(*, to: str, subject: str, html: str, text: str = "", idempotency_key: str = "") -> str:
-    """Send one email. Returns the provider's email id once accepted; raises otherwise."""
+    """Send one email via SMTP (if configured) or Emergent Email API. Returns provider id."""
     if not email_configured():
-        logger.error("Email not configured: set EMERGENT_EMAIL_KEY and EMAIL_FROM_NAME in backend/.env")
+        logger.warning("Email not configured: set SMTP_HOST/SMTP_USER/SMTP_PASS (or EMERGENT_EMAIL_KEY) in backend/.env")
         raise EmailNotConfigured()
     try:
         _assert_safe_email(subject, html)
     except ValueError as exc:
         logger.error("Email blocked by safety check: %s", exc)
         raise EmailSendFailed(str(exc)) from exc
+    if _smtp_configured():
+        try:
+            email_id = await asyncio.to_thread(_send_smtp_sync, to, subject, html, text)
+            logger.info("SMTP email sent id=%s to=%s subject=%s", email_id, to, subject)
+            return email_id
+        except Exception as exc:
+            logger.error("SMTP email send failed to %s: %s", to, exc)
+            if not _emergent_configured():
+                raise EmailSendFailed(str(exc)) from exc
     payload = {"to": [to], "subject": subject, "html": html, "from_name": os.environ["EMAIL_FROM_NAME"].strip()}
     reply_to = os.environ.get("EMAIL_REPLY_TO", "").strip()
     if reply_to:

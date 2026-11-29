@@ -16,17 +16,17 @@ import { inr, useI18n } from "@/src/i18n";
 import { AdminProCard } from "@/src/components/localdriver/AdminProCard";
 import { useTheme } from "@/src/theme";
 
-const TABS = ["overview", "notifications", "drivers", "passengers", "rides", "activity", "licence_verifications", "pro", "hire_bookings", "hire_reports", "places", "users", "trips", "bookings", "tickets", "reviews", "featured", "routes", "settings"] as const;
+const TABS = ["overview", "smart_pricing", "smart_requests", "ride_requests", "notifications", "drivers", "passengers", "rides", "activity", "licence_verifications", "pro", "hire_bookings", "hire_reports", "places", "users", "trips", "bookings", "tickets", "reviews", "featured", "routes", "settings"] as const;
 type Tab = (typeof TABS)[number];
-const PATH: Record<Tab, string> = { overview: "/admin/stats", notifications: "/admin/notifications", rides: "/admin/rides", activity: "/admin/activity", drivers: "/admin/drivers", passengers: "/admin/passengers", licence_verifications: "/admin/licence-verifications", pro: "/admin/pro-drivers", hire_bookings: "/admin/hire-bookings", hire_reports: "/admin/hire-reports", places: "/admin/locations/missing", users: "/admin/users", trips: "/admin/trips", bookings: "/admin/bookings", tickets: "/admin/tickets", reviews: "/admin/reviews", featured: "/admin/featured", routes: "/routes/popular", settings: "/admin/settings" };
+const PATH: Record<Tab, string> = { overview: "/admin/stats", smart_pricing: "/admin/smart-fare/pricing", smart_requests: "/admin/smart-fare/requests", ride_requests: "/admin/ride-requests", notifications: "/admin/notifications", rides: "/admin/rides", activity: "/admin/activity", drivers: "/admin/drivers", passengers: "/admin/passengers", licence_verifications: "/admin/licence-verifications", pro: "/admin/pro-drivers", hire_bookings: "/admin/hire-bookings", hire_reports: "/admin/hire-reports", places: "/admin/locations/missing", users: "/admin/users", trips: "/admin/trips", bookings: "/admin/bookings", tickets: "/admin/tickets", reviews: "/admin/reviews", featured: "/admin/featured", routes: "/routes/popular", settings: "/admin/settings" };
 
-const TAB_LABEL: Partial<Record<string, string>> = { notifications: "Alerts", rides: "Rides", activity: "Activity log", passengers: "Passengers", licence_verifications: "Licence checks", featured: "Featured", pro: "Local drivers", hire_bookings: "Driver hire bookings", hire_reports: "Driver reports" };
+const TAB_LABEL: Partial<Record<string, string>> = { smart_pricing: "Pricing Management", smart_requests: "Smart Fare Requests", ride_requests: "Ride Requests", notifications: "Alerts", rides: "Rides", activity: "Activity log", passengers: "Passengers", licence_verifications: "Licence checks", featured: "Featured", pro: "Local drivers", hire_bookings: "Driver hire bookings", hire_reports: "Driver reports" };
 const RIDE_TONE: Record<string, any> = { scheduled: "info", started: "warning", completed: "success", cancelled: "error" };
 
 export default function AdminScreen() {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { t, fmtDate } = useI18n();
+  const { t, fmtDate, fmtTime } = useI18n();
   const router = useRouter();
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("overview");
@@ -34,6 +34,9 @@ export default function AdminScreen() {
   const [dataTab, setDataTab] = useState<Tab | null>(null);
   const [err, setErr] = useState("");
   const [dStatus, setDStatus] = useState("under_review");
+  const [rrStatus, setRrStatus] = useState("all");
+  const [sfStatus, setSfStatus] = useState("all");
+  const [sfCfg, setSfCfg] = useState<any>(null);
   const [q, setQ] = useState("");
   const [rStatus, setRStatus] = useState("active");
   const [rFrom, setRFrom] = useState<Loc | null>(null);
@@ -70,17 +73,23 @@ export default function AdminScreen() {
   useEffect(() => {
   }, [tab]);
 
+  useEffect(() => {
+    if (dataTab === "smart_pricing" && data?.config) {
+      setSfCfg(JSON.parse(JSON.stringify(data.config)));
+    }
+  }, [dataTab, data]);
+
   const load = useCallback(async () => {
     setErr("");
     try {
-      const path = tab === "drivers" ? `${PATH.drivers}?status=${dStatus}&q=${encodeURIComponent(q)}` : tab === "pro" ? `${PATH[tab]}?status=${dStatus}&service=${svc}` : tab === "hire_bookings" ? `${PATH[tab]}?service=${svc}` : tab === "rides" ? `${PATH.rides}?status=${rStatus}&q=${encodeURIComponent(q)}` : tab === "featured" ? `${PATH.featured}?status=${fStatus}` : tab === "users" || tab === "passengers" ? `${PATH[tab]}?q=${encodeURIComponent(q)}` : PATH[tab];
+      const path = tab === "smart_requests" ? `${PATH.smart_requests}?status=${sfStatus}&q=${encodeURIComponent(q)}` : tab === "ride_requests" ? `${PATH.ride_requests}?status=${rrStatus}&q=${encodeURIComponent(q)}` : tab === "drivers" ? `${PATH.drivers}?status=${dStatus}&q=${encodeURIComponent(q)}` : tab === "pro" ? `${PATH[tab]}?status=${dStatus}&service=${svc}` : tab === "hire_bookings" ? `${PATH[tab]}?service=${svc}` : tab === "rides" ? `${PATH.rides}?status=${rStatus}&q=${encodeURIComponent(q)}` : tab === "featured" ? `${PATH.featured}?status=${fStatus}` : tab === "users" || tab === "passengers" ? `${PATH[tab]}?q=${encodeURIComponent(q)}` : PATH[tab];
       const res = await api(path);
       setData(res);
       setDataTab(tab);
     } catch (e: any) {
       setErr(e.message);
     }
-  }, [tab, dStatus, rStatus, fStatus, q, svc]);
+  }, [tab, dStatus, rrStatus, sfStatus, rStatus, fStatus, q, svc]);
   useEffect(() => { setData(null); load(); }, [load]);
 
   const act = async (path: string, body: any = {}, method = "POST") => {
@@ -265,6 +274,187 @@ export default function AdminScreen() {
             ))}
           </>
         );
+      case "smart_pricing": {
+        const cfg = sfCfg || data.config;
+        if (!cfg) return <Loading />;
+        const setBC = (k: string, v: string) => setSfCfg({ ...cfg, book_car: { ...cfg.book_car, [k]: Number(v) || 0 } });
+        const setBCRate = (cat: string, v: string) => setSfCfg({ ...cfg, book_car: { ...cfg.book_car, rate_per_km: { ...cfg.book_car.rate_per_km, [cat]: Number(v) || 0 } } });
+        const setRD = (k: string, v: string) => setSfCfg({ ...cfg, rent_driver: { ...cfg.rent_driver, [k]: Number(v) || 0 } });
+        const setGen = (k: string, v: string) => setSfCfg({ ...cfg, general: { ...cfg.general, [k]: Number(v) || 0 } });
+        return (
+          <>
+            <Card style={{ gap: space.md }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                <View style={{ flex: 1 }}>
+                  <T weight="800" size={16}>Smart Fare System (v{cfg.version})</T>
+                  <T size={12} color={colors.muted}>Enable or disable Smart Fare negotiation. Updates never alter past confirmed bookings.</T>
+                </View>
+                <Switch testID="admin-sf-enabled" value={!!cfg.enabled} onValueChange={(v) => setSfCfg({ ...cfg, enabled: v })} trackColor={{ true: colors.brandPrimary }} />
+              </View>
+            </Card>
+            <Card style={{ gap: space.sm }}>
+              <T weight="800">Book a Car Rates (₹ / km &amp; allowances)</T>
+              {(["hatchback", "sedan", "suv", "muv", "premium"] as const).map((cat) => (
+                <Field key={cat} label={`${cat.toUpperCase()} rate / km (₹)`} value={String(cfg.book_car?.rate_per_km?.[cat] ?? "")} onChangeText={(v) => setBCRate(cat, v)} keyboardType="number-pad" />
+              ))}
+              <Field label="Minimum booking fare (₹)" value={String(cfg.book_car?.min_booking_fare ?? "")} onChangeText={(v) => setBC("min_booking_fare", v)} keyboardType="number-pad" />
+              <Field label="Driver allowance / day (₹)" value={String(cfg.book_car?.driver_allowance_per_day ?? "")} onChangeText={(v) => setBC("driver_allowance_per_day", v)} keyboardType="number-pad" />
+              <Field label="Night allowance (₹)" value={String(cfg.book_car?.night_allowance ?? "")} onChangeText={(v) => setBC("night_allowance", v)} keyboardType="number-pad" />
+              <Field label="Return journey allowance (one-way, ₹)" value={String(cfg.book_car?.return_allowance ?? "")} onChangeText={(v) => setBC("return_allowance", v)} keyboardType="number-pad" />
+            </Card>
+            <Card style={{ gap: space.sm }}>
+              <T weight="800">Rent a Driver Rates (₹)</T>
+              <Field label="Hourly driver rate (₹)" value={String(cfg.rent_driver?.hourly_rate ?? "")} onChangeText={(v) => setRD("hourly_rate", v)} keyboardType="number-pad" />
+              <Field label="Half-day rate (4 hrs, ₹)" value={String(cfg.rent_driver?.half_day_rate ?? "")} onChangeText={(v) => setRD("half_day_rate", v)} keyboardType="number-pad" />
+              <Field label="Full-day rate (8 hrs, ₹)" value={String(cfg.rent_driver?.full_day_rate ?? "")} onChangeText={(v) => setRD("full_day_rate", v)} keyboardType="number-pad" />
+              <Field label="Night allowance (₹)" value={String(cfg.rent_driver?.night_allowance ?? "")} onChangeText={(v) => setRD("night_allowance", v)} keyboardType="number-pad" />
+              <Field label="Outstation allowance / day (₹)" value={String(cfg.rent_driver?.outstation_allowance_per_day ?? "")} onChangeText={(v) => setRD("outstation_allowance_per_day", v)} keyboardType="number-pad" />
+              <Field label="Food & accommodation / day (₹)" value={String(cfg.rent_driver?.food_accommodation_allowance_per_day ?? "")} onChangeText={(v) => setRD("food_accommodation_allowance_per_day", v)} keyboardType="number-pad" />
+            </Card>
+            <Card style={{ gap: space.sm }}>
+              <T weight="800">General Settings</T>
+              <Field label="Platform commission (%)" value={String(cfg.general?.commission_pct ?? "")} onChangeText={(v) => setGen("commission_pct", v)} keyboardType="decimal-pad" />
+              <Field label="Fare adjustment increment (₹)" value={String(cfg.general?.fare_increment ?? "")} onChangeText={(v) => setGen("fare_increment", v)} keyboardType="number-pad" />
+              <Field label="Request expiry (minutes)" value={String(cfg.general?.request_expiry_minutes ?? "")} onChangeText={(v) => setGen("request_expiry_minutes", v)} keyboardType="number-pad" />
+              <Field label="Driver offer expiry (minutes)" value={String(cfg.general?.offer_expiry_minutes ?? "")} onChangeText={(v) => setGen("offer_expiry_minutes", v)} keyboardType="number-pad" />
+            </Card>
+            <Btn
+              testID="admin-sf-save-pricing"
+              label="Save Pricing Configuration"
+              onPress={() => act("/admin/smart-fare/pricing", { enabled: cfg.enabled, book_car: cfg.book_car, rent_driver: cfg.rent_driver, general: cfg.general }, "PUT")}
+            />
+          </>
+        );
+      }
+      case "smart_requests": {
+        const s = data.summary || {};
+        const kpis: [string, string | number][] = [
+          ["Total Requests", s.total ?? 0],
+          ["Active / Open", s.open ?? 0],
+          ["Awaiting Offers", s.awaiting_offers ?? 0],
+          ["Driver Offers", s.total_offers ?? 0],
+          ["Confirmed Bookings", s.confirmed ?? 0],
+          ["Conversion Rate", `${s.conversion_rate ?? 0}%`],
+          ["Avg Recommended", inr(s.avg_recommended_fare ?? 0)],
+          ["Avg Passenger Offer", inr(s.avg_passenger_offer ?? 0)],
+          ["Avg Driver Quote", inr(s.avg_driver_quote ?? 0)],
+          ["Avg Final Agreed", inr(s.avg_final_fare ?? 0)],
+          ["Recorded Commission", inr(s.recorded_commission ?? 0)],
+          ["Cancelled / Expired", `${s.cancelled ?? 0} / ${s.expired ?? 0}`],
+        ];
+        return (
+          <>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+              {kpis.map(([label, val]) => (
+                <Card key={label} style={{ width: "47%", flexGrow: 1, padding: space.md, gap: 2 }}>
+                  <T size={11} color={colors.muted}>{label}</T>
+                  <T size={18} weight="800" color={colors.brandPrimary}>{val}</T>
+                </Card>
+              ))}
+            </View>
+            {(data.top_routes || []).length ? (
+              <Card style={{ gap: space.xs }}>
+                <T weight="800">Most Requested Routes</T>
+                {data.top_routes.map((rt: any) => (
+                  <View key={rt.route} style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: colors.divider }}>
+                    <T size={13} style={{ flex: 1 }} numberOfLines={1}>{rt.route}</T>
+                    <T size={12} weight="700" color={colors.muted}>{rt.count}</T>
+                  </View>
+                ))}
+              </Card>
+            ) : null}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
+              {["all", "open", "confirmed", "cancelled", "expired"].map((st) => (
+                <Chip key={st} label={st[0].toUpperCase() + st.slice(1)} active={sfStatus === st} onPress={() => setSfStatus(st)} />
+              ))}
+            </ScrollView>
+            <Field placeholder="Search route or request ID" value={q} onChangeText={setQ} autoCapitalize="none" />
+            {!(data.requests || []).length ? <Empty title="No Smart Fare requests yet" /> : null}
+            {(data.requests || []).map((req: any) => (
+              <Card key={req.request_id} style={{ gap: 4, padding: space.md }}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                  <T weight="800" style={{ flex: 1 }}>{req.route}</T>
+                  <Badge label={req.status} tone={req.status === "confirmed" ? "success" : req.status === "open" ? "info" : "muted"} />
+                </View>
+                <T size={12} color={colors.muted}>
+                  {req.request_id} · {req.service.toUpperCase()} · {fmtDate(req.date)} {fmtTime(req.time)} · Offers: {req.offer_count}
+                </T>
+                <T size={12} color={colors.muted}>
+                  Rec: {inr(req.recommended_fare)} · Pax: {inr(req.passenger_offer)}{req.final_fare ? ` · Final: ${inr(req.final_fare)}` : ""}
+                </T>
+              </Card>
+            ))}
+          </>
+        );
+      }
+      case "ride_requests": {
+        const s = data.summary || {};
+        const kpis: [string, string | number][] = [
+          ["Total Requests", s.total ?? 0],
+          ["Active", s.active ?? 0],
+          ["Matched", s.matched ?? 0],
+          ["Booked", s.booked ?? 0],
+          ["Cancelled", s.cancelled ?? 0],
+          ["Expired", s.expired ?? 0],
+          ["Unfulfilled", s.unfulfilled ?? 0],
+          ["Conversion Rate", `${s.conversion_rate ?? 0}%`],
+        ];
+        return (
+          <>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+              {kpis.map(([label, val]) => (
+                <Card key={label} style={{ width: "47%", flexGrow: 1, padding: space.md, gap: 2 }}>
+                  <T size={11} color={colors.muted}>{label}</T>
+                  <T size={20} weight="800" color={colors.brandPrimary}>{val}</T>
+                </Card>
+              ))}
+            </View>
+            {(data.top_routes || []).length ? (
+              <Card style={{ gap: space.xs }}>
+                <T weight="800">Most Requested Routes</T>
+                {data.top_routes.map((rt: any) => (
+                  <View key={rt.route} style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: colors.divider }}>
+                    <T size={13} style={{ flex: 1 }} numberOfLines={1}>{rt.route}</T>
+                    <T size={12} weight="700" color={colors.muted}>{rt.count} req · {rt.unfulfilled} unfulfilled</T>
+                  </View>
+                ))}
+              </Card>
+            ) : null}
+            {(data.taluk_demand || []).length ? (
+              <Card style={{ gap: space.xs }}>
+                <T weight="800">Taluk-wise Travel Demand</T>
+                {data.taluk_demand.map((td: any) => (
+                  <View key={td.area} style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: colors.divider }}>
+                    <T size={13} style={{ flex: 1 }} numberOfLines={1}>{td.area}</T>
+                    <T size={12} weight="700" color={colors.brandPrimary}>{td.count}</T>
+                  </View>
+                ))}
+              </Card>
+            ) : null}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
+              {["all", "active", "ride_found", "booked", "cancelled", "expired"].map((st) => (
+                <Chip key={st} testID={`admin-rr-filter-${st}`} label={st === "ride_found" ? "Ride Found" : st[0].toUpperCase() + st.slice(1)} active={rrStatus === st} onPress={() => setRrStatus(st)} />
+              ))}
+            </ScrollView>
+            <Field testID="admin-rr-search" placeholder="Search route or request ID" value={q} onChangeText={setQ} autoCapitalize="none" />
+            {!(data.requests || []).length ? <Empty title="No ride requests found" /> : null}
+            {(data.requests || []).map((req: any) => (
+              <Card key={req.request_id} testID={`admin-rr-${req.request_id}`} style={{ gap: 4, padding: space.md }}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                  <T weight="800" style={{ flex: 1 }}>{req.origin} → {req.destination}</T>
+                  <Badge label={req.status === "ride_found" ? "Ride Found" : req.status} tone={req.status === "booked" ? "success" : req.status === "ride_found" ? "info" : req.status === "cancelled" ? "error" : "muted"} />
+                </View>
+                <T size={12} color={colors.muted}>
+                  {req.request_id} · {req.passenger_first_name} · {fmtDate(req.date)} · {fmtTime(req.time)}{req.flexible_time ? " (Flex)" : ""} · {req.seats} seat{req.seats > 1 ? "s" : ""}
+                </T>
+                <T size={12} color={colors.muted}>
+                  Matches: {req.matching_count}{req.preferred_price ? ` · Max ${inr(req.preferred_price)}/seat` : ""}{req.booking_id ? ` · Booking ${req.booking_id}` : ""}
+                </T>
+              </Card>
+            ))}
+          </>
+        );
+      }
       case "activity":
         return (
           <>

@@ -75,7 +75,7 @@ export default function ChatScreen() {
               {!mine ? <T size={11} weight="700" color={colors.muted}>{item.sender_name}</T> : null}
               <T color={mine ? colors.onBrandPrimary : colors.onSurface}>{item.text}</T>
               <T size={10} color={mine ? colors.onBrandPrimary : colors.muted} style={{ opacity: 0.8, alignSelf: "flex-end" }}>
-                {new Date(item.created_at.endsWith("Z") ? item.created_at : `${item.created_at}Z`).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                {new Date(item.created_at.endsWith("Z") ? item.created_at : `${item.created_at}Z`).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase()}
                 {mine ? `  ${item.status === "read" ? "✓✓ " + t("v2.read") : "✓ " + t("v2.delivered")}` : ""}
               </T>
             </View>
