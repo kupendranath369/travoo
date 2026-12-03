@@ -40,53 +40,52 @@ const light = {
   // Surfaces: backgrounds, from the screen down to small fills.
   // Each `on` key is the text and icon color for that background.
   // ---------------------------------------------------------------------------
-  surface: "#F5F8FC", // primary canvas, most of every screen
-  onSurface: "#172B4D", // text and icons on the canvas
+  surface: "#F4F7FA", // primary canvas, most of every screen
+  onSurface: "#0B1D33", // text and icons on the canvas
   surfaceSecondary: "#FFFFFF", // cards, sheets, list rows
-  onSurfaceSecondary: "#172B4D", // text and icons on cards, sheets, rows
-  surfaceTertiary: "#EAEFF5", // input backgrounds, chips, deepest nesting
-  onSurfaceTertiary: "#172B4D", // text on inputs and chips; also muted text
-  surfaceInverse: "#073B82", // tooltips, snackbars, anything popping against the theme
+  onSurfaceSecondary: "#0B1D33", // text and icons on cards, sheets, rows
+  surfaceTertiary: "#EAF0F6", // input backgrounds, chips, deepest nesting
+  onSurfaceTertiary: "#0B1D33", // text on inputs and chips; also muted text
+  surfaceInverse: "#0B1D33", // midnight navy headers, tooltips, snackbars
   onSurfaceInverse: "#FFFFFF", // text and icons on the inverse surface
-  muted: "#6B778C", // subdued text on surface: captions, timestamps, placeholders
+  muted: "#64748B", // subdued text on surface: captions, timestamps, placeholders
 
   // ---------------------------------------------------------------------------
-  // Brand: the identity color and the fills built from it.
-  // Neutral by default; replace with the design guidelines values.
+  // Brand: midnight navy anchor, emerald green primary CTA, warm gold accent.
   // ---------------------------------------------------------------------------
-  brand: "#073B82", // base hue, anchor only; Primary, Secondary, Tertiary are weights of it
+  brand: "#0B1D33", // midnight navy anchor
   onBrand: "#FFFFFF", // text and icons placed directly on brand
-  brandPrimary: "#0875D1", // primary CTA, active tab indicator, selected states
+  brandPrimary: "#129A63", // emerald green primary CTA, active tab indicator, selected states
   onBrandPrimary: "#FFFFFF", // text and icons on brandPrimary
-  brandSecondary: "#073B82", // secondary CTA, less prominent accents
+  brandSecondary: "#0B1D33", // secondary CTA, navy accents
   onBrandSecondary: "#FFFFFF", // text and icons on brandSecondary
-  brandTertiary: "#FF7900", // chips, tags, badges, subtle brand moments
-  onBrandTertiary: "#FFFFFF", // text and icons on brandTertiary
+  brandTertiary: "#E8A317", // warm amber/gold chips, tags, badges, destination pins
+  onBrandTertiary: "#0B1D33", // text and icons on brandTertiary
 
   // ---------------------------------------------------------------------------
   // Status: semantic only, never decorative. Fill for badges, banners and
   // toasts; the `on` key is text on that fill. The plain key is also safe as
   // text on `surface`.
   // ---------------------------------------------------------------------------
-  success: "#22A06B",
+  success: "#129A63",
   onSuccess: "#FFFFFF",
-  warning: "#F5CD47",
-  onWarning: "#172B4D",
-  error: "#CA3521",
+  warning: "#E8A317",
+  onWarning: "#0B1D33",
+  error: "#D93829",
   onError: "#FFFFFF",
-  info: "#0875D1",
+  info: "#0B1D33",
   onInfo: "#FFFFFF",
 
   // ---------------------------------------------------------------------------
   // Lines
   // ---------------------------------------------------------------------------
-  border: "#DFE1E6", // hairline outline, 0.5pt or 1pt max: inputs, cards
-  borderStrong: "#B3BAC5", // focus rings, selected outlines, 1.5pt max
-  divider: "#DFE1E6", // subtle list separators
-  brandSoft: "#E7F1FC", // pale blue fills
-  accentSoft: "#FFF1E5", // pale orange fills
-  successSoft: "#E3F5EC",
-  scrim: "rgba(7,59,130,0.55)",
+  border: "#E2E8F0", // hairline outline, 0.5pt or 1pt max: inputs, cards
+  borderStrong: "#CBD5E1", // focus rings, selected outlines, 1.5pt max
+  divider: "#E2E8F0", // subtle list separators
+  brandSoft: "#E6F7F0", // pale emerald fills
+  accentSoft: "#FEF6E4", // pale amber/gold fills
+  successSoft: "#E6F7F0",
+  scrim: "rgba(11,29,51,0.6)",
 };
 
 export type ThemeColors = typeof light;

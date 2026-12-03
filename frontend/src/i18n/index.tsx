@@ -86,6 +86,7 @@ type Ctx = {
   setLang: (code: string) => Promise<void>;
   t: (key: string, params?: Record<string, string | number>) => string;
   fmtDate: (iso: string, opts?: Intl.DateTimeFormatOptions) => string;
+  fmtTime: (hhmm: string) => string;
 };
 
 const I18nContext = createContext<Ctx | null>(null);
@@ -124,8 +125,26 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   );
 
   const fmtDate = useCallback(
-    (iso: string, opts: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" }) => {
+    (iso: string, opts?: Intl.DateTimeFormatOptions) => {
+      if (!iso) return "";
       const d = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
+      if (Number.isNaN(d.getTime())) return iso;
+      if (!opts) {
+        const dd = String(d.getDate()).padStart(2, "0");
+        const mm = String(d.getMonth() + 1).padStart(2, "0");
+        const yyyy = d.getFullYear();
+        return `${dd}-${mm}-${yyyy}`;
+      }
+      if (opts.hour) {
+        const dd = String(d.getDate()).padStart(2, "0");
+        const mm = String(d.getMonth() + 1).padStart(2, "0");
+        const yyyy = d.getFullYear();
+        const h24 = d.getHours();
+        const h12 = h24 % 12 || 12;
+        const min = String(d.getMinutes()).padStart(2, "0");
+        const ap = h24 >= 12 ? "PM" : "AM";
+        return `${dd}-${mm}-${yyyy}, ${String(h12).padStart(2, "0")}-${min} ${ap}`;
+      }
       try {
         return new Intl.DateTimeFormat(`${lang}-IN`, opts).format(d);
       } catch {
@@ -133,6 +152,23 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [lang],
+  );
+
+  const fmtTime = useCallback(
+    (hhmm: string) => {
+      if (!hhmm) return "";
+      const s = hhmm.trim();
+      if (/\b(AM|PM)\b/i.test(s)) return s.toUpperCase();
+      const parts = s.split(":");
+      if (parts.length < 2) return hhmm;
+      const h = parseInt(parts[0], 10);
+      const m = parseInt(parts[1], 10);
+      if (Number.isNaN(h) || Number.isNaN(m)) return hhmm;
+      const period = h >= 12 ? "PM" : "AM";
+      const hour = h % 12 || 12;
+      return `${String(hour).padStart(2, "0")}:${String(m).padStart(2, "0")} ${period}`;
+    },
+    [],
   );
 
   const value = useMemo(
@@ -145,8 +181,9 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
       setLang,
       t,
       fmtDate,
+      fmtTime,
     }),
-    [lang, ready, chosen, setLang, t, fmtDate],
+    [lang, ready, chosen, setLang, t, fmtDate, fmtTime],
   );
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

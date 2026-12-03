@@ -71,3 +71,130 @@ Pan-India intercity paid carpooling app (BlaBlaCar model) called TRAVOO, tagline
 ### Backlog
 - P1: sign out other devices after password reset; remove old tesseract OCR code + unused endpoints.
 - P2: split server.py; translate new verification screen text.
+
+
+## 2026-06 - Build & Run
+- Backend failed to start (missing Python packages e.g. resend). Installed requirements (skipped conflicting emergentintegrations/litellm pins, not imported by app). Backend + Expo restarted and verified.
+
+## 2026-06 — Driver ratings + Featured rides
+- Trip detail shows driver star rating + latest 5 driver reviews before booking (driver_reviews in GET /trips/{id}).
+- Featured rides: driver requests on own upcoming trip, pays admin UPI ID offline, submits UTR; admin approves in Featured tab → home "Featured rides" for 7 days. Admin Settings: featured price (default 199) + UPI ID (featuring closed until set).
+- Tested iteration_9: 15/15 backend, UI flows pass.
+### Backlog
+- Translate new strings into 22 languages; confirm dialog + custom reject note in admin; auto-mark expired spots; Razorpay option for instant activation.
+
+## 2026-06 — Admin portal access
+- Admin portal confirmed at /admin/login → /admin/dashboard (separate server-side admin sessions, rate-limited login, audit log, forced first password change).
+- Fixed: /admin links were redirected to the language picker for first-time visitors; admin pages now skip that gate.
+- Added "Change admin password" button in Admin → Settings and "Back to dashboard" on the change-password page.
+
+## 2026-06 — Home booking, map pins, seat caps, auto price, profile photo, licence OCR
+- Home: booking form (from/to via autocomplete or map, date, passengers) + Hire a Driver / Offer a Ride shortcuts + recent searches; Search tab removed (now /search stack screen with back). Home avatar = profile photo.
+- Offer: exact pickup/drop map pins (pickup_pin/drop_pin stored), route km + ETA summary, seat cap by vehicle type, price auto = (km/mileage x fuel price + tolls) / passenger seats; maintenance & equal-share removed; fuel price source label (admin-set estimate or driver-entered); preview breakdown.
+- Vehicles: hatchback/sedan max 3, SUV/MUV max 8 (RC seats minus driver); enforced in POST /vehicles, POST/PUT /trips. Admin Settings: typical mileage per vehicle type.
+- Profile photo: /me/photo sniffed + object storage (DB fallback), replaces old; badge photo now = users.picture. Old verification profile photos migrated on startup.
+- Driver verification: no profile-photo doc, no phone field (registered phone required), new fields name/DOB/issue/expiry/vehicle class; licence-only OCR (GPT vision) auto-scan on new upload, unclear message, never auto-approves.
+- PUT /trips recomputes breakdown + enforces cap.
+- Tested iteration_10 + 11: all pass.
+### Backlog
+- No live fuel-price/toll API connected (admin-maintained estimates). Translate new strings to 22 languages. Pluralisation ("1 seats"). Split server.py.
+
+## 2026-06 — Phone OTP, recommended price, manual verification, Messages tab
+- Phone OTP login/registration via MSG91 (backend /auth/otp/send|verify|complete, /me/phone/send|verify); country codes (+91 default); auto-link existing account by saved phone; email login + forgot password kept; phone_e164 unique, email partial-unique index. Keys NOT provided yet → OTP disabled with notice.
+- Fuel/toll/mileage calculation removed → admin-configurable recommended price per person (km × rate[vtype] ÷ seats + base, min); /pricing/suggest; admin Settings pricing editor.
+- Place search: Google Places (New) when GOOGLE_PLACES_API_KEY set, else OSM Photon/Nominatim + India Post PIN + local DB (key not provided).
+- Driver verification: 4 docs (licence front/back, Aadhaar, RC) + 4 manual fields; AI extract removed.
+- Tabs: Home, Offer, Bookings, Messages (unread badge, system msgs excluded); Profile at /profile via home avatar.
+- Hire a Driver: animated SVG driver illustration (react-native-svg + reanimated).
+- Added missing EMERGENT_LLM_KEY to backend .env (object storage was falling back to Mongo).
+
+## 2026-06 — India LGD locations + local-taluk Hire Driver matching (Hire Driver only)
+- lgd.py: imports Govt LGD (states 36, districts 790, sub-districts 7112, villages 677660) from ramSeraph/opendata metadata.json into lgd_* collections (upsert, auto on first boot, POST /admin/lgd/import to refresh). State-wise labels Taluk/Tehsil/Mandal/Taluka/Block/Circle.
+- APIs: /lgd/states|districts|subdistricts|villages|subdistricts/search|status; /hire/identify-taluk (pickup loc → taluk via place name/Nominatim county/village match); /hire/local-drivers (exact taluk group + optional nearby = same district); /hire/requests broadcast (dispatch dedupe unique request_id+driver_id, seen tracking), accept (atomic open→fulfilled, creates confirmed hire booking, notifies passenger + closes others), decline, cancel; /pro/availability; /pro/home (one-time for legacy).
+- Hire registration requires home State/District/Taluk/City (+village optional) via TalukPicker.
+- Screens: hire/index (pickup taluk card + LOCAL TALUK DRIVERS + nearby group + broadcast), hire/requests (driver inbox accept/reject, customer requests), hire/register (home taluk, availability toggle, fixed DocPhotos props).
+- Push (FCM) NOT implemented: needs google-services.json + native build; in-app notifications used.
+- Fixes (iter15-16): whole-hire time window incl. overnight; >12h hires need start-in-window only; multi-clash check; request expiry; per-driver accept lock (hire_locks TTL); pickup text + formatted date in notifications. 48 backend tests pass; race stress: exactly one winner each round.
+### Backlog
+- FCM push for local hire requests (needs google-services.json + native build). Urban towns (ULBs) in City/Town picker. Move LGD/hire block out of server.py. Translations.
+
+## 2026-06 — Unified Local Driver: Rent a Driver + Book a Driver (iteration 17)
+- One local-driver profile (pro_drivers) offers Rent a Driver (customer's car) and/or Book a Driver (driver's vehicle). Old profiles count as Rent only; nobody registers again.
+- Matching uses the DESTINATION taluk (driver's home taluk or declared service-area taluks). Nearby fallback only for drivers who accept trips outside their area. Outstation needs the outstation preference. Pickup is shown to drivers.
+- Availability: Available/Busy/Offline, working days/hours, unavailable dates, service toggles, vehicles (Book only: name, reg no, category, seats, per-day charge, available).
+- Requests: broadcast or direct to one driver, accept/reject, atomic single accept, all-declined → customer notified, cancel (with confirm), arriving/start/complete, favourites, report driver.
+- New screens: hire chooser + forms (hire/index), Local Driver dashboard (hire/driver), registration updated; admin tabs Local drivers (service filter), Driver hire bookings, Driver reports.
+- Notifications are in-app (notifications collection). Real phone push (FCM) still needs google-services.json + a native build.
+- Tests: iter17 14/14, iter18 edge cases 14/14, iter16 17/17, carpool regression OK.
+
+## 2026-11 — Update & build
+- Installed missing backend packages (resend etc.) + emergentintegrations; reinstalled frontend packages (expo command was missing).
+- Fixed 2 build-breaking errors: typo `size={11"` in app/(tabs)/index.tsx; duplicate `params` name in app/hire/index.tsx (renamed helper to queryParams).
+- Web bundle builds, app loads (language screen), backend running with no errors.
+
+## 2026-11 — Test & build session
+- Restored deps (resend, emergentintegrations; npm reinstall). Fixed licence-documents endpoint (undefined fileUrl) and hire request/search 500 (empty $or in nearby_area). Updated stale iter17 test.
+- Backend regression + frontend smoke (auth, tabs, search, profile, hire, admin) all pass.
+
+## Iteration 18 (Jun 2026) — Run cleanly
+- Recreated missing backend/.env and frontend/.env; installed missing `resend` package; backend + Expo web start cleanly
+- Switched NativeTabs import to `expo-router/native-tabs` (deprecation)
+- Fixed admin MapDataCard using the wrong API client (401s); admin Passengers list excludes admins
+- Tested: iteration_18 — 15/15 backend, passenger/driver/admin UI flows pass
+
+## Iteration 19–21 (Jun 2026) — "reading 'length'" crash fix
+- Fixed the crash on /hire/register (AvailabilityPicker got an undefined prop). The Aadhaar upload now uses the valid id_proof kind.
+- The driver dashboard Availability tab now saves through /pro/settings (ids, ISO storage, HH:MM normalising, list reloads when a save fails)
+- Fixed a 500 in local-driver matching (naive/aware datetimes). has_clash no longer treats availability windows as conflicts.
+- Tested: iteration_21 — backend 29/29, all frontend flows pass
+
+## Iteration 22–24 (Jun 2026)
+- Tap-to-pick clock (ClockTimePicker) for availability times. The label "Availability dates" is in all 23 locales.
+- Local driver verification is now one form for Rent and Book. A YES/NO swipe switch asks "Do you have a vehicle?". YES shows Add vehicle and offers both services, NO offers Rent only.
+- Fixed: registration from the UI failed with 'days: Field required'. These fields now have backend defaults, and date availability governs matching.
+- Tested: iteration_24 — backend 39/39, frontend 100%
+
+## Iteration 25–26 (Jun 2026) — Local Driver redesign
+- 3-step registration (/hire/register): 1) profile info auto-filled + home place search → taluk (stored with loc_id/geo) + language chips; 2) licence front/back + Aadhaar front, reusing carpool docs/licence; 3) Rent / Book service cards, vehicles only for Book. Status screen for pending/approved/rejected/resubmit with admin reason + flagged items; approved → dashboard.
+- Dashboard (/hire/driver): header, Go Online/Offline, My Services (Book needs an approved vehicle), outstation switch, 2x2 tiles, verification details, upcoming trips.
+- /hire/availability (From/Until date+time periods, no overlaps, ≤14 days), /hire/vehicles (shared list, Book approval needs RC + permit + insurance).
+- Matching: destination/pickup taluk, Online OR covering period, outstation pref, reachability (35 km/h, ×1.3, ≤300 km), approved vehicle, no clash, not suspended. Round trip return date/time.
+- Trip: arriving → arrived → start (≥2h before) → complete; live location only to the customer, cleared at the end.
+- Unified earnings /driver/earnings-summary (carpool/rent/book × today/week/month; commission_pct setting, default 0).
+- Admin: review with reason + items, resubmission, vehicle approval, suspend/reactivate, availability/earnings, /admin/audit-log.
+- Migration: embedded pro vehicles → shared vehicles (idempotent).
+- Tested iteration_25/26: 32/32 backend, UI flows pass.
+### Backlog
+- Google Places key (GOOGLE_PLACES_API_KEY) not set: OSM search used. MSG91 OTP not configured. Push notifications (FCM) not set up. Translate new local-driver strings into 22 languages. Admin login rate limit counts successful logins.
+
+## Iteration 27–31 (Jun 2026)
+- OTP off until MSG91 (email default, phone optional), password eye, language dropdown
+- Passenger/Driver app mode (/mode chooser, Profile switch sheet). Driver tabs: Home(dashboard)/My Trips/Earnings/Messages/Account. Passenger tabs: Home/Bookings/Messages/Notifications/Account.
+- UI redesign from the user's "Travoo Light" sheet: green CTA + blue wordmark/pin (Brand.tsx), scenic splash/home header, 3 home tiles, /find screen, illustrated mode cards, "Become a Travoo Driver" selection, numbered registration progress, dashboard with earnings row + 3x2 tiles, Set Availability with outstation toggle, centred profile + Switch Mode sheet.
+- Tested iteration_31: backend 18/18, frontend 100%
+
+## Iteration 32 (Jun 2026) — Run & Google key
+- Backend had stopped starting (the resend library was missing). Reinstalled the libraries in requirements.txt and the app runs again.
+- GOOGLE_PLACES_API_KEY added through secrets. Google currently answers 403 ACCESS_DENIED: the key's project needs billing and Places API (New) turned on. Until then search falls back to OpenStreetMap automatically.
+
+## Iteration 33–35 (Jun 2026) — Password reset email fixed
+- Cause: no email provider was configured (RESEND_API_KEY / RESEND_FROM missing), so reset links never went out.
+- email_service.py now uses Emergent managed email (EMERGENT_EMAIL_KEY, EMAIL_FROM_NAME=Travoo) with the safety gate. The reset email has an https link only.
+- Undeliverable addresses return 400 with a friendly message. Tested in iteration_35: sending, generic reply, invalid token, rate limit and the UI flow all pass.
+
+## Iteration 36 (Jun 2026) — New tiles, Book Car, swap
+- The home tiles use the user's artwork (assets/images/tile-rent-driver.png, tile-book-car.png) on white cards. FloatingImage now accepts a local `source`.
+- "Book a Driver" is renamed "Book Car" (car with driver) everywhere in the UI. The service key stays `book`.
+- The hire screen has a pickup ⇄ destination swap (hire-swap-button). The home search uses the pickup pin and destination arrow icons. Tested in iteration_36: frontend 100%.
+- Iteration 37: the tile artwork now has the text inside the image ("Rent a Driver / Driver for your car", "Book a Car / Car with driver"), transparent corners, and no caption below. The UI label is now "Book a Car". Tested in iteration_37: frontend 100%. Edit script: /tmp/edit.py (temporary)
+
+## Iteration 38 (Jun 2026) — Book a Car price estimates
+- GET /api/hire/book-estimate (auth): per car type (hatchback 11, sedan 13, suv 17, muv 16 ₹/km). Charged km: one-way = km; round trip = 2×km; multi-day/outstation = max(2×km, 250×days). Price = km × rate + ₹300 driver allowance per day; minimum ₹400; high = low×1.2. Admin override via settings.book_pricing.
+- BookPrices card on /hire (Book a Car): road distance from /api/route/estimate (OSRM). Tapping a row selects the car type. Tested in iteration_38: backend 17/17, frontend 100%.
+
+## Update 2026-11-26
+- Theme changed to navy / gold / cream (src/theme.ts) to match the user's UI collage.
+- Rent a Driver / Book a Car (app/hire/index.tsx) redesigned with src/components/hire/Premium.tsx: photo chooser cards, hero, navy/gold switch, section cards and gradient CTA. All features unchanged.
+- All-India data loaded: LGD (36 states, 790 districts, 7,112 taluks, 677,729 villages) via backend/scripts/run_lgd_import.py; India Post (19,586 PINs, 165,627 post offices with coordinates) via backend/scripts/import_pincodes.py + scripts/fill_pin_gaps.py. Production DB needs these scripts run once (or admin LGD import).
+- Backlog: home tiles in new style, gold-tinted active chips, Hindi/regional strings for new hero text.
+- 2026-11-26: Splash rebuilt (sunset highway photo + white TRAVOO logo). Home header photo replaced by animated TravelScene (family car, moving road, hills, clouds) in src/components/HomeScene.tsx; home Rent a Driver / Book a Car tiles rebuilt as navy #14243A + gold #C5A059 ServiceTile with the original illustrations.

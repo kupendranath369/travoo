@@ -13,7 +13,8 @@ import { Badge, Btn, Card, Chip, Field, Header, Loading, Section, Stepper, T, ra
 import { useI18n } from "@/src/i18n";
 import { useTheme } from "@/src/theme";
 
-const VTYPES = ["hatchback", "sedan", "suv", "muv", "other"];
+const VTYPES = ["hatchback", "sedan", "suv", "muv"];
+const SEAT_CAP: Record<string, number> = { hatchback: 3, sedan: 3, suv: 8, muv: 8 };
 
 export default function DriverScreen() {
   const insets = useSafeAreaInsets();
@@ -22,7 +23,7 @@ export default function DriverScreen() {
   const { user, refresh } = useAuth();
   const toast = useToast();
   const [p, setP] = useState<any>(null);
-  const [f, setF] = useState({ legal_name: "", vehicle_name: "", phone: "", licence_no: "", licence_expiry: "", rc_no: "" });
+  const [f, setF] = useState({ vehicle_name: "", phone: "", licence_no: "", licence_expiry: "", rc_no: "" });
   const [v, setV] = useState({ make: "", model: "", vtype: "sedan", color: "", reg_no: "", seats: 3, ac: true, luggage: "medium", fuel_type: "petrol", mileage: "" });
   const [vOpen, setVOpen] = useState(false);
   const [err, setErr] = useState("");
@@ -51,7 +52,6 @@ export default function DriverScreen() {
   const canSubmit = ["not_submitted", "rejected", "resubmit"].includes(p.status);
 
   const submit = async () => {
-    if (f.legal_name.trim().length < 3) return setErr(`${t("verify.legal_name")} *`);
     if (f.vehicle_name.trim().length < 2) return setErr(`${t("verify.vehicle_name")} *`);
     if (!/^[6-9]\d{9}$/.test(f.phone)) return setErr(`${t("verify.phone")} *`);
     if (f.licence_no.replace(/\s/g, "").length < 8) return setErr(`${t("verify.licence")} *`);
@@ -73,7 +73,6 @@ export default function DriverScreen() {
     if (!licenceFront || !licenceBack) return setErr("Please upload both front and back of licence");
     if (f.licence_no.replace(/\s/g, "").length < 8) return setErr(`${t("verify.licence")} *`);
     if (!/^\d{2}-\d{2}-\d{4}$/.test(f.licence_expiry)) return setErr(`${t("verify.licence_exp")} *`);
-    if (f.legal_name.trim().length < 3) return setErr(`${t("verify.legal_name")} *`);
     setBusy("licence");
     setErr("");
     try {
@@ -83,7 +82,6 @@ export default function DriverScreen() {
           licence_back: licenceBack,
           manual_licence_no: f.licence_no,
           manual_expiry: f.licence_expiry,
-          manual_name: f.legal_name,
         }
       });
       toast("Licence verification submitted");
@@ -122,20 +120,14 @@ export default function DriverScreen() {
 
         {canSubmit ? (
           <Card style={{ gap: space.md }}>
-            <T weight="800">Choose Verification Method</T>
-            <T size={12} color={colors.muted}>Select how you want to verify your driving documents</T>
-            
-            <Btn testID="driver-ai-verification-button" icon="sparkles" label="AI Verification" onPress={() => router.push("/driver/ai-verification")} />
-            <Btn testID="driver-manual-verification-button" variant="outline" icon="person-circle" label="Manual Verification" onPress={() => router.push("/driver/manual-verification")} />
+            <T weight="800">Verify your documents</T>
+            <T size={12} color={colors.muted}>Upload your driving licence (front and back), Aadhaar card and vehicle RC, then type four details. Our team checks everything by hand.</T>
+            <Btn testID="driver-manual-verification-button" icon="cloud-upload-outline" label="Upload documents" onPress={() => router.push("/driver/manual-verification")} />
             {err ? <T testID="verify-error" color={colors.error}>{err}</T> : null}
           </Card>
         ) : p.documents?.licence_no ? (
           <Card style={{ gap: 4 }}>
             <DocPhotos files={p.files ?? []} kinds={p.kinds ?? []} editable={false} onChanged={() => {}} />
-            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-              <T size={13} color={colors.muted}>{t("verify.legal_name")}:</T>
-              <T size={13} weight="700">{p.documents.legal_name}</T>
-            </View>
             {p.documents.vehicle_name ? (
               <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
                 <T size={13} color={colors.muted}>{t("verify.vehicle_name")}:</T>
@@ -154,12 +146,13 @@ export default function DriverScreen() {
         ) : null}
 
         <Section title={t("vehicle.title")} right={!vOpen ? <Btn small variant="ghost" icon="add" label={t("vehicle.add")} onPress={() => setVOpen(true)} testID="vehicle-add-button" /> : null}>
+          <Btn small variant="outline" icon="car-sport-outline" label="Manage / edit all vehicles" onPress={() => router.push("/hire/vehicles")} testID="carpool-manage-vehicles" />
           {p.vehicles.map((x: any) => (
             <Card key={x.vehicle_id} testID={`vehicle-${x.vehicle_id}`} style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
               <Ionicons name="car-sport" size={26} color={colors.brandPrimary} />
               <View style={{ flex: 1 }}>
                 <T weight="800">{x.make} {x.model}</T>
-                <T size={12} color={colors.muted}>{x.reg_no} · {x.vtype} · {x.seats} seats · {x.ac ? t("ride.ac") : t("ride.nonac")}</T>
+                <T size={12} color={colors.muted}>{x.reg_no} · {(x.vtype ?? "").toUpperCase()} · {Math.min(x.seats, SEAT_CAP[x.vtype] ?? 3)} {t("vehicle.passenger_seats").toLowerCase()} · {x.ac ? t("ride.ac") : t("ride.nonac")}</T>
               </View>
               {x.verified ? <Badge label={t("ride.verified")} tone="success" /> : null}
               <Pressable testID={`vehicle-delete-${x.vehicle_id}`} hitSlop={10} onPress={() => api(`/vehicles/${x.vehicle_id}`, { method: "DELETE" }).then(load)}>
@@ -173,14 +166,15 @@ export default function DriverScreen() {
               <Field testID="vehicle-model" label={t("vehicle.model")} value={v.model} onChangeText={(x) => setV({ ...v, model: x })} placeholder="Dzire" />
               <T size={13} weight="600" color={colors.muted}>{t("vehicle.type")}</T>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-                {VTYPES.map((x) => <Chip key={x} testID={`vehicle-type-${x}`} label={x.toUpperCase()} active={v.vtype === x} onPress={() => setV({ ...v, vtype: x })} />)}
+                {VTYPES.map((x) => <Chip key={x} testID={`vehicle-type-${x}`} label={x.toUpperCase()} active={v.vtype === x} onPress={() => setV({ ...v, vtype: x, seats: SEAT_CAP[x] === 3 ? Math.min(v.seats, 3) : Math.max(v.seats, 4) })} />)}
               </View>
               <Field testID="vehicle-color" label={t("vehicle.color")} value={v.color} onChangeText={(x) => setV({ ...v, color: x })} />
               <Field testID="vehicle-reg" label={t("vehicle.reg")} value={v.reg_no} onChangeText={(x) => setV({ ...v, reg_no: x.toUpperCase() })} autoCapitalize="characters" />
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <T weight="600">{t("vehicle.seats")}</T>
-                <Stepper testID="vehicle-seats" value={v.seats} onChange={(x) => setV({ ...v, seats: x })} />
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space.sm }}>
+                <T weight="600" style={{ flex: 1 }}>{t("vehicle.passenger_seats")}</T>
+                <Stepper testID="vehicle-seats" value={v.seats} max={SEAT_CAP[v.vtype] ?? 3} onChange={(x) => setV({ ...v, seats: x })} />
               </View>
+              <T testID="vehicle-seats-hint" size={12} color={colors.muted}>{SEAT_CAP[v.vtype] === 3 ? t("vehicle.seats_hint_small") : t("vehicle.seats_hint_big")}</T>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                 <T weight="600">{t("vehicle.ac")}</T>
                 <Switch testID="vehicle-ac-switch" value={v.ac} onValueChange={(x) => setV({ ...v, ac: x })} trackColor={{ true: colors.brandPrimary, false: colors.border }} />

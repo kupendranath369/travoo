@@ -5,28 +5,43 @@ import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api } from "@/src/api";
-import { Logo } from "@/src/components/Logo";
-import { Card, IconName, T, radius, space } from "@/src/components/ui";
+import { api, Loc, pictureUrl } from "@/src/api";
+import { DateField } from "@/src/components/Calendar";
+import { FloatingView } from "@/src/components/FloatingImage";
+import { LocationField } from "@/src/components/LocationField";
+import { ServiceTile, TravelScene } from "@/src/components/HomeScene";
+import { ModeSwitchPill } from "@/src/components/ModeSwitchPill";
+import { RideCard } from "@/src/components/RideCard";
+import { Avatar, Btn, Card, IconName, T, radius, space } from "@/src/components/ui";
 import { useAuth } from "@/src/auth";
+import { DriverHome } from "@/src/components/DriverHome";
 import { useI18n } from "@/src/i18n";
 import { usesNativeTabs } from "@/src/navigation";
 import { useTheme } from "@/src/theme";
 
 export default function Home() {
+  const { user } = useAuth();
+  return user?.account_type === "driver" ? <DriverHome /> : <PassengerHome />;
+}
+
+function PassengerHome() {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const { t, fmtDate } = useI18n();
   const router = useRouter();
   const { user } = useAuth();
   const [recent, setRecent] = useState<any[]>([]);
-  const [unread, setUnread] = useState(0);
+  const [from, setFrom] = useState<Loc | null>(null);
+  const [to, setTo] = useState<Loc | null>(null);
+  const [date, setDate] = useState<string | null>(null);
+  const [formErr, setFormErr] = useState("");
+  const [featured, setFeatured] = useState<any[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
-    const [r, n] = await Promise.all([api("/searches").catch(() => []), api("/notifications").catch(() => ({ unread: 0 }))]);
+    const [r, f] = await Promise.all([api("/searches").catch(() => []), api("/featured").catch(() => [])]);
     setRecent(r);
-    setUnread(n.unread);
+    setFeatured(f);
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -37,60 +52,109 @@ export default function Home() {
     </Pressable>
   );
 
-  const service = (testID: string, ic: IconName, title: string, sub: string, bg: string, fg: string, onPress: () => void, delay: number) => (
-    <Animated.View entering={FadeInDown.delay(delay).duration(400)}>
-      <Pressable testID={testID} onPress={onPress} style={({ pressed }) => ({ backgroundColor: bg, borderRadius: radius.lg, padding: space.lg, flexDirection: "row", alignItems: "center", gap: space.md, opacity: pressed ? 0.9 : 1 })}>
-        <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" }}>
-          <Ionicons name={ic} size={26} color={fg} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <T size={17} weight="800" color={fg}>{title}</T>
-          <T size={12} color={fg} style={{ opacity: 0.85 }}>{sub}</T>
-        </View>
-        <Ionicons name="arrow-forward" size={20} color={fg} />
-      </Pressable>
-    </Animated.View>
-  );
-
   const repeat = (s: any) => {
     if (s.kind === "hire") router.push({ pathname: "/hire", params: { city: JSON.stringify(s.origin), service: s.service ?? "hourly" } });
     else router.push({ pathname: "/search", params: { from: JSON.stringify(s.origin), to: JSON.stringify(s.destination), date: s.date && s.date >= new Date().toISOString().slice(0, 10) ? s.date : "", seats: String(s.seats || 1) } });
   };
 
+  const find = () => {
+    if (!from || !to) return setFormErr(t("search.pick_both"));
+    if (from.loc_id === to.loc_id) return setFormErr(t("home.same_place"));
+    setFormErr("");
+    router.push({ pathname: "/search", params: { from: JSON.stringify(from), to: JSON.stringify(to), date: date ?? "", seats: "1" } });
+  };
+  const art = (testID: string, img: number, title: string, sub: string, onPress: () => void, delay: number, tone: "green" | "navy") => (
+    <Pressable testID={testID} onPress={onPress} accessibilityLabel={`${title}. ${sub}`} style={({ pressed }) => ({ flex: 1, transform: [{ scale: pressed ? 0.97 : 1 }] })}>
+      <FloatingView delay={delay} testID={`${testID}-image`}><ServiceTile art={img} title={title} sub={sub} tone={tone} /></FloatingView>
+    </Pressable>
+  );
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface }}>
-      <View style={{ paddingTop: insets.top + space.sm, paddingHorizontal: space.lg, paddingBottom: space.sm, flexDirection: "row", alignItems: "center", backgroundColor: colors.surfaceSecondary, borderBottomWidth: 1, borderBottomColor: colors.border, gap: space.sm }}>
-        <View style={{ flex: 1 }}><Logo size={34} /></View>
-        {user?.role === "admin" && icon("shield-checkmark-outline", () => router.push("/admin/login"), "home-admin-button")}
-        {icon("language-outline", () => router.push("/language?from=profile"), "home-language-button")}
-        {icon("notifications-outline", () => router.push("/notifications"), "home-notifications-button", !!unread)}
-        {icon("person-circle-outline", () => router.push("/profile"), "home-profile-button")}
-        {icon("menu", () => router.push("/more"), "home-menu-button")}
-      </View>
       <ScrollView
         testID="home-scroll"
-        contentContainerStyle={{ padding: space.lg, gap: space.md, paddingBottom: (usesNativeTabs ? insets.bottom : 0) + space.xl }}
+        contentContainerStyle={{ gap: space.md, paddingBottom: (usesNativeTabs ? insets.bottom : 0) + space.xl }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
       >
-        {service("home-find-ride-button", "car-sport", t("v2.find_intercity"), t("v2.find_intercity_d"), colors.brand, colors.onBrand, () => router.push("/search"), 0)}
-        {service("home-hire-driver-button", "key", t("v2.hire"), t("v2.hire_d"), colors.brandPrimary, colors.onBrandPrimary, () => router.push("/hire"), 80)}
-        {service("home-offer-ride-button", "add-circle", t("btn.offer"), t("v2.offer_d"), colors.brandTertiary, colors.onBrandTertiary, () => router.push("/offer"), 160)}
-
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: space.md }}>
-          <T size={18} weight="800">{t("v2.recent")}</T>
-          {recent.length ? <Pressable testID="home-clear-recent" onPress={async () => { await api("/searches", { method: "DELETE" }); setRecent([]); }} hitSlop={8}><T weight="700" color={colors.brandPrimary}>{t("v2.clear")}</T></Pressable> : null}
+        <View testID="home-header" style={{ height: 250 + insets.top }}>
+          <TravelScene height={250 + insets.top} />
+          <View testID="home-profile-section" style={{ paddingTop: insets.top + space.sm, paddingHorizontal: space.lg, flexDirection: "row", alignItems: "center", gap: space.md }}>
+            <Pressable onPress={() => router.push("/profile")} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.md }}>
+              <Avatar name={user?.name ?? ""} uri={pictureUrl(user?.picture)} size={48} />
+              <View style={{ flex: 1 }}>
+                <T size={20} weight="800">Hi, {user?.name?.split(" ")[0] || "there"}</T>
+                <T size={13}>Plan your next trip with Travoo</T>
+              </View>
+            </Pressable>
+            {user?.role === "admin" && icon("shield-checkmark-outline", () => router.push("/admin/login"), "home-admin-button")}
+            <ModeSwitchPill testID="home-mode-switch" />
+          </View>
         </View>
-        {recent.length === 0 ? <T testID="home-recent-empty" color={colors.muted}>{t("v2.recent_empty")}</T> : null}
-        {recent.map((s) => (
-          <Card key={s.key} testID={`recent-search-${s.key}`} onPress={() => repeat(s)} style={{ flexDirection: "row", gap: space.md, alignItems: "center", padding: space.md }}>
-            <Ionicons name={s.kind === "hire" ? "key-outline" : "time-outline"} size={20} color={colors.brandPrimary} />
-            <View style={{ flex: 1 }}>
-              <T weight="700" numberOfLines={1}>{s.kind === "hire" ? `${s.origin?.name} · ${t(`v2.svc.${s.service ?? "hourly"}`)}` : `${s.origin?.name} → ${s.destination?.name}`}</T>
-              <T size={12} color={colors.muted}>{s.kind === "hire" ? t("v2.hire") : t("v2.find_intercity")} · {s.date ? fmtDate(s.date) : t("search.any_date")} · {fmtDate(s.at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</T>
+        <Animated.View entering={FadeInDown.duration(400)} style={{ marginHorizontal: space.lg, marginTop: -6 }}>
+          <Card testID="home-search-card" style={{ gap: space.sm, borderWidth: 0, shadowColor: "#14233A", shadowOpacity: 0.1, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 5 }}>
+<View style={{ paddingRight: 44, gap: space.sm }}>
+            <LocationField testID="home-from-field" label="Leaving from" value={from} onChange={(l) => { setFrom(l); setFormErr(""); }} icon="location-outline" />
+            <Pressable testID="home-swap-button" accessibilityLabel="Swap Leaving from and Going to" onPress={() => { setFrom(to); setTo(from); setFormErr(""); }} hitSlop={8}
+              style={{ position: "absolute", right: 0, top: 46, zIndex: 2, width: 36, height: 36, borderRadius: 18, backgroundColor: colors.brandSoft, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: colors.surfaceSecondary }}>
+              <Ionicons name="swap-vertical" size={18} color={colors.brandPrimary} />
+            </Pressable>
+            <LocationField testID="home-to-field" label="Going to" value={to} onChange={(l) => { setTo(l); setFormErr(""); }} icon="navigate-outline" />
             </View>
-            <Ionicons name="refresh" size={18} color={colors.muted} />
+            <DateField testID="home-date" label="Date (any date if empty)" value={date} onChange={setDate} allowClear />
+            {formErr ? <T testID="home-form-error" color={colors.error} weight="600">{formErr}</T> : null}
+            <Btn testID="home-find-ride-button" icon="search" label="Find a Ride" onPress={find} />
           </Card>
-        ))}
+        </Animated.View>
+        <Animated.View entering={FadeInDown.delay(80).duration(400)} style={{ flexDirection: "row", gap: space.md, paddingHorizontal: space.lg }}>
+          {art("home-rent-driver-card", require("@/assets/images/tile-rent-driver-art.jpg"), "Rent a Driver", "Driver for your car", () => router.push("/hire?service=rent"), 0, "green")}
+          {art("home-book-car-card", require("@/assets/images/tile-book-car-art.jpg"), "Book a Car", "Car with driver", () => router.push("/hire?service=book"), 400, "navy")}
+        </Animated.View>
+
+        <Animated.View entering={FadeInDown.delay(120).duration(400)} style={{ gap: space.sm, paddingHorizontal: space.lg }}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <T size={16} weight="800">Recent Searches</T>
+            {recent.length > 0 ? (
+              <Pressable testID="home-clear-recent" onPress={async () => { await api("/searches", { method: "DELETE" }); setRecent([]); }} hitSlop={8}>
+                <T size={12} weight="700" color={colors.brandPrimary}>Clear All</T>
+              </Pressable>
+            ) : null}
+          </View>
+          {recent.length === 0 ? (
+            <T testID="home-recent-empty" size={13} color={colors.muted} style={{ textAlign: "center", padding: space.md }}>No recent searches</T>
+          ) : (
+            <View style={{ gap: space.sm }}>
+              {recent.slice(0, 4).map((s) => (
+                <Card key={s.key} testID={`recent-search-${s.key}`} onPress={() => repeat(s)} style={{ flexDirection: "row", gap: space.sm, alignItems: "center", padding: space.sm, backgroundColor: colors.surfaceSecondary }}>
+                  <Ionicons name={s.kind === "hire" ? "key-outline" : "time-outline"} size={18} color={colors.brandPrimary} />
+                  <View style={{ flex: 1 }}>
+                    <T weight="700" size={13} numberOfLines={1}>{s.kind === "hire" ? `${s.origin?.name} · ${t(`v2.svc.${s.service ?? "hourly"}`)}` : `${s.origin?.name} → ${s.destination?.name}`}</T>
+                    <T size={11} color={colors.muted}>{s.date ? fmtDate(s.date) : t("search.any_date")} · {fmtDate(s.at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</T>
+                  </View>
+                  <Pressable testID={`remove-recent-${s.key}`} onPress={async () => { await api(`/searches/${s.key}`, { method: "DELETE" }); setRecent(recent.filter((r: any) => r.key !== s.key)); }} hitSlop={8}>
+                    <Ionicons name="close-circle" size={20} color={colors.muted} />
+                  </Pressable>
+                </Card>
+              ))}
+            </View>
+          )}
+        </Animated.View>
+
+        {featured.length ? (
+          <View testID="home-featured-section" style={{ gap: space.sm, marginTop: space.md, paddingHorizontal: space.lg }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+              <Ionicons name="star" size={18} color={colors.brandTertiary} />
+              <T size={18} weight="800" style={{ flex: 1 }}>{t("feat.home_title")}</T>
+              <T size={11} color={colors.muted}>{t("feat.sponsored")}</T>
+            </View>
+            <ScrollView testID="home-featured-list" horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -space.lg }} contentContainerStyle={{ gap: space.md, paddingHorizontal: space.lg }}>
+              {featured.map((tr) => (
+                <View key={tr.trip_id} testID={`home-featured-${tr.trip_id}`} style={{ width: 310, flexShrink: 0 }}>
+                  <RideCard trip={tr} />
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
       </ScrollView>
     </View>
   );

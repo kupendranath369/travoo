@@ -2,21 +2,33 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { useFonts } from "expo-font";
 import { Stack, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import React, { useEffect } from "react";
-import { LogBox, StyleSheet, View } from "react-native";
+import React, { useEffect, useState } from "react";
+import * as Notifications from "expo-notifications";
+import { LogBox, Platform, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 
 import { AuthProvider, useAuth } from "@/src/auth";
 import { ErrorBoundary } from "@/src/components/error-boundary";
-import { LogoFull } from "@/src/components/Logo";
+import { Splash } from "@/src/components/Splash";
 import { ToastProvider } from "@/src/components/toast";
 import { api } from "@/src/api";
 import { I18nProvider, useI18n } from "@/src/i18n";
+import { usePushNotifications } from "@/src/push";
 import { queryClient } from "@/src/query-client";
 import { useTheme } from "@/src/theme";
 
 LogBox.ignoreAllLogs(true);
+
+// push: foreground display + Android channel must exist before any push arrives (module scope)
+if (Platform.OS !== "web") {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({ shouldShowAlert: true, shouldPlaySound: true, shouldSetBadge: false, shouldShowBanner: true, shouldShowList: true }),
+  });
+}
+if (Platform.OS === "android") {
+  Notifications.setNotificationChannelAsync("default", { name: "Default", importance: Notifications.AndroidImportance.MAX, sound: "default" });
+}
 
 const PUBLIC = new Set(["auth", "language", "legal", "forgot-password", "reset-password", "admin"]);
 
@@ -27,10 +39,12 @@ function Gate() {
   const router = useRouter();
   const { colors } = useTheme();
   const top = segments[0] as string | undefined;
+  const [showSplash, setShowSplash] = useState(true);
+  usePushNotifications(user?.user_id);
 
   useEffect(() => {
     if (loading || !ready) return;
-    if (!chosen && top !== "language") router.replace("/language");
+    if (!chosen && top !== "language" && top !== "admin") router.replace("/language");
     else if (chosen && !user && !PUBLIC.has(top ?? "")) router.replace("/auth");
     else if (user && top === "auth") router.replace("/");
   }, [loading, ready, chosen, user, top, router]);
@@ -40,12 +54,20 @@ function Gate() {
     if (user && chosen && user.language !== lang) api("/me", { method: "PUT", body: { language: lang } }).catch(() => {});
   }, [user, lang, chosen]);
 
-  if (loading || !ready)
+  // Hide splash screen after auth/language is ready
+  useEffect(() => {
+    if (!loading && ready) {
+      const timer = setTimeout(() => setShowSplash(false), 2500);
+      return () => clearTimeout(timer);
+    }
+  }, [loading, ready]);
+
+  if (showSplash) {
     return (
-      <View testID="splash-screen" style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface }}>
-        <LogoFull width={200} />
-      </View>
+      <Splash onStart={!loading && ready ? () => setShowSplash(false) : undefined} />
     );
+  }
+
   return (
     <View style={{ flex: 1, direction: rtl ? "rtl" : "ltr" }}>
       <StatusBar style="dark" />
@@ -56,11 +78,11 @@ function Gate() {
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
-    "PJS-Regular": require("../assets/fonts/PJS-400.ttf"),
-    "PJS-Medium": require("../assets/fonts/PJS-500.ttf"),
-    "PJS-SemiBold": require("../assets/fonts/PJS-600.ttf"),
-    "PJS-Bold": require("../assets/fonts/PJS-700.ttf"),
-    "PJS-ExtraBold": require("../assets/fonts/PJS-800.ttf"),
+    "PJS-Regular": require("../assets/fonts/Tinos-Regular.ttf"),
+    "PJS-Medium": require("../assets/fonts/Tinos-Regular.ttf"),
+    "PJS-SemiBold": require("../assets/fonts/Tinos-Bold.ttf"),
+    "PJS-Bold": require("../assets/fonts/Tinos-Bold.ttf"),
+    "PJS-ExtraBold": require("../assets/fonts/Tinos-Bold.ttf"),
   });
   if (!fontsLoaded) return null;
   return (

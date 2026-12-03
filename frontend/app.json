@@ -19,7 +19,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#FFFFFF"
+        "backgroundColor": "#1E73E8"
       },
       "package": "com.emergent.travoojourneys.vae0fl",
       "permissions": [
@@ -28,7 +28,8 @@
         "CAMERA",
         "READ_EXTERNAL_STORAGE",
         "READ_MEDIA_IMAGES"
-      ]
+      ],
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "bundler": "metro",
@@ -43,7 +44,7 @@
           "image": "./assets/images/splash-image.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#F5F8FC"
+          "backgroundColor": "#001A33"
         }
       ],
       "expo-font",
@@ -64,7 +65,14 @@
           "photosPermission": "Choose photos of your driving documents",
           "cameraPermission": "Photograph your licence and vehicle for verification"
         }
-      ]
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#1E73E8"
+        }
+      ],
+      "expo-audio"
     ],
     "experiments": {
       "typedRoutes": true

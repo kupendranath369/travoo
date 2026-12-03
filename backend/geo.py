@@ -12,6 +12,7 @@ Map data © OpenStreetMap contributors (ODbL). PIN data © India Post.
 import asyncio
 import logging
 import math
+import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -234,7 +235,7 @@ def get_router(db, get_admin: Callable) -> APIRouter:
     def dedupe(rows: list) -> list:
         out: list = []
         for x in rows:
-            if any(o["loc_id"] == x["loc_id"] or (norm(o["name"]) == norm(x["name"]) and (haversine(o, x) < 1.5 or (
+            if any(o["loc_id"] == x["loc_id"] or (norm(o["name"]) == norm(x["name"]) and (haversine(o, x) < 3 or (
                     o.get("type") == x.get("type") in ("district", "state", "union_territory") and o.get("state") == x.get("state")))) for o in out):
                 continue
             out.append(x)
@@ -253,6 +254,77 @@ def get_router(db, get_admin: Callable) -> APIRouter:
                                                                         "limit": 8, "accept-language": "en", **params})
         return [from_nominatim(it) for it in data]
 
+    def _from_google_place(p: dict, fallback_name: str = "") -> Optional[dict]:
+        comps = {t: c.get("longText") for c in p.get("addressComponents", []) for t in c.get("types", [])}
+        if comps.get("country") and comps.get("country") != "India":
+            return None
+        types = p.get("types", [])
+        otype = next((v for k, v in (
+            ("airport", "airport"), ("international_airport", "airport"),
+            ("train_station", "railway_station"), ("transit_station", "railway_station"),
+            ("subway_station", "railway_station"), ("light_rail_station", "railway_station"),
+            ("bus_station", "bus_terminal"), ("bus_stop", "bus_stop"),
+            ("locality", "city"), ("postal_town", "town"),
+            ("sublocality_level_1", "locality"), ("sublocality_level_2", "locality"),
+            ("sublocality", "locality"), ("neighborhood", "locality"), ("colloquial_area", "locality"),
+            ("administrative_area_level_3", "town"), ("administrative_area_level_2", "district"),
+            ("administrative_area_level_1", "state"), ("postal_code", "pin_area"),
+            ("hospital", "hospital"), ("university", "university"),
+            ("hindu_temple", "religious"), ("mosque", "religious"), ("church", "religious"), ("place_of_worship", "religious"),
+            ("tourist_attraction", "tourist_attraction"), ("route", "road"),
+        ) if k in types), "landmark")
+        loc = p.get("location") or {}
+        if "latitude" not in loc or not in_india(loc["latitude"], loc["longitude"]):
+            return None
+        dist = clean_district(comps.get("administrative_area_level_2") or comps.get("administrative_area_level_3") or "")
+        sub_dist = comps.get("administrative_area_level_3") or comps.get("administrative_area_level_4") or ""
+        if sub_dist and norm(sub_dist) == norm(dist):
+            sub_dist = ""
+        return loc_doc(
+            (p.get("displayName") or {}).get("text") or fallback_name, otype,
+            dist, comps.get("administrative_area_level_1", ""), comps.get("postal_code"),
+            loc["latitude"], loc["longitude"], [],
+            source="google", loc_id=f"gpl_{p['id'].lower()[:60]}", google_place_id=p["id"],
+            sub_district=sub_dist,
+            locality=comps.get("locality") or comps.get("sublocality") or "",
+            address=p.get("formattedAddress", ""), synced_at=now(),
+        )
+
+    async def google_search(q: str, limit: int, lat=None, lng=None) -> list:
+        """Google Places (New) Text Search, India only. Returns [] when no key is configured."""
+        key = os.environ.get("GOOGLE_PLACES_API_KEY", "").strip()
+        if not key:
+            return []
+        body = {"textQuery": q, "pageSize": min(max(limit, 10), 15), "languageCode": "en", "regionCode": "IN",
+                "locationRestriction": {"rectangle": {"low": {"latitude": 6.4, "longitude": 68.1}, "high": {"latitude": 37.6, "longitude": 97.4}}}}
+        headers = {"X-Goog-Api-Key": key, "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.location,places.types,places.addressComponents"}
+        async with httpx.AsyncClient(timeout=8) as c:
+            res = await c.post("https://places.googleapis.com/v1/places:searchText", json=body, headers=headers)
+        if res.status_code != 200:
+            raise RuntimeError(f"google places {res.status_code}: {res.text[:160]}")
+        return [d for d in (_from_google_place(p, q) for p in res.json().get("places", [])) if d]
+
+    async def google_nearby_reverse(lat: float, lng: float) -> Optional[dict]:
+        """Google Places (New) Nearby Search fallback/enrichment for reverse geocoding."""
+        key = os.environ.get("GOOGLE_PLACES_API_KEY", "").strip()
+        if not key:
+            return None
+        body = {"locationRestriction": {"circle": {"center": {"latitude": lat, "longitude": lng}, "radius": 500.0}},
+                "maxResultCount": 3, "languageCode": "en", "regionCode": "IN"}
+        headers = {"X-Goog-Api-Key": key, "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.location,places.types,places.addressComponents"}
+        try:
+            async with httpx.AsyncClient(timeout=6) as c:
+                res = await c.post("https://places.googleapis.com/v1/places:searchNearby", json=body, headers=headers)
+            if res.status_code != 200:
+                return None
+            for p in res.json().get("places", []):
+                d = _from_google_place(p)
+                if d:
+                    return d
+        except Exception as exc:
+            logger.debug("google nearby reverse failed: %s", exc)
+        return None
+
     async def online_search(q: str, limit: int, lat=None, lng=None) -> tuple[list, str]:
         key = f"s:{norm(q)}:{round(lat, 1) if lat else ''}:{round(lng, 1) if lng else ''}"
         cached = await cache_get(key)
@@ -260,22 +332,30 @@ def get_router(db, get_admin: Callable) -> APIRouter:
             return cached, "cache"
         rows, src = [], "photon"
         try:
-            rows = await photon_search(q, limit, lat, lng)
+            rows = await google_search(q, limit, lat, lng)
+            if rows:
+                src = "google"
         except Exception as exc:
-            logger.warning("photon failed (%s), falling back to nominatim", exc)
-            src = "nominatim"
+            logger.warning("google places failed (%s), using OpenStreetMap", exc)
+        if len(rows) < 6:
             try:
-                rows = await nominatim_search({"q": q})
-            except Exception as exc2:
-                logger.warning("nominatim failed: %s", exc2)
-                return [], "unavailable"
-        rows = [public(await store(d)) for d in rows]
+                rows += await photon_search(q, limit, lat, lng)
+            except Exception as exc:
+                logger.warning("photon failed (%s), falling back to nominatim", exc)
+                try:
+                    rows += await nominatim_search({"q": q})
+                    src = src if src == "google" else "nominatim"
+                except Exception as exc2:
+                    logger.warning("nominatim failed: %s", exc2)
+                    if not rows:
+                        return [], "unavailable"
+        rows = [public(await store(d)) for d in dedupe(rows)]
         await cache_set(key, rows, timedelta(days=7))
         return rows, src
 
     async def pin_lookup(pin: str) -> Optional[dict]:
         doc = await db.pincodes.find_one({"pin": pin}, {"_id": 0})
-        if doc and doc.get("synced_at") and doc["synced_at"].replace(tzinfo=timezone.utc) > now() - timedelta(days=30):
+        if doc and doc.get("lat") is not None and doc.get("synced_at") and doc["synced_at"].replace(tzinfo=timezone.utc) > now() - timedelta(days=30):
             return doc
         try:
             data = await P["india_post"].get(f"{INDIA_POST}/pincode/{pin}", timeout=10)
@@ -284,7 +364,7 @@ def get_router(db, get_admin: Callable) -> APIRouter:
             logger.warning("india post failed: %s", exc)
             return doc
         if not offices:
-            return None
+            return doc
         first = offices[0]
         center = None
         try:
@@ -358,7 +438,7 @@ def get_router(db, get_admin: Callable) -> APIRouter:
             def score(x):
                 names = [norm(n) for n in [x["name"], *x.get("aliases", [])]]
                 exact = 0 if qn in names else 1 if any(n.startswith(qn) for n in names) else 2
-                curated = 0 if x.get("source") in ("travoo", "community") else 1
+                curated = 0 if x.get("source") in ("travoo", "community", "google") else 1
                 dist = haversine(bias, x) / 500 if bias else 0
                 return (exact, TYPE_RANK.get(x.get("type"), 3) + curated * 0.5 + dist)
             rows = dedupe(sorted(local + online, key=score))
@@ -400,7 +480,9 @@ def get_router(db, get_admin: Callable) -> APIRouter:
         key = f"rev:{lat:.4f},{lng:.4f}"
         d = await cache_get(key)
         if d is None:
-            found = await nominatim_reverse(lat, lng)
+            found = await google_nearby_reverse(lat, lng)
+            if not found:
+                found = await nominatim_reverse(lat, lng)
             if not found:
                 raise HTTPException(503, "Map service unavailable — try again shortly")
             d = public(await store(found, refresh=True))
@@ -518,6 +600,142 @@ def get_router(db, get_admin: Callable) -> APIRouter:
     async def geo_route(points: str = Query(max_length=800), alternatives: bool = True):
         """points = 'lat,lng;lat,lng;...' → road distance, travel time, geometry, toll estimate and up to 3 alternatives."""
         return await route_options(parse_points(points), alternatives)
+
+    @r.get("/geo/route-cities")
+    async def geo_route_cities(
+        from_lat: float = Query(ge=-90, le=90),
+        from_lng: float = Query(ge=-180, le=180),
+        to_lat: float = Query(ge=-90, le=90),
+        to_lng: float = Query(ge=-180, le=180),
+        limit: int = Query(10, ge=1, le=20),
+    ):
+        """Return main cities/towns along the driving route between origin and destination, ordered from origin to destination."""
+        if not (in_india(from_lat, from_lng) and in_india(to_lat, to_lng)):
+            raise HTTPException(400, "Points must be inside India")
+        key = f"rc7:{from_lat:.3f},{from_lng:.3f}:{to_lat:.3f},{to_lng:.3f}"
+        cached = await cache_get(key)
+        if cached:
+            return {"cities": cached[:limit]}
+
+        frm, to = {"lat": from_lat, "lng": from_lng}, {"lat": to_lat, "lng": to_lng}
+        rt_data = await route_options([frm, to], alternatives=False)
+        geom = (rt_data.get("routes") or [{}])[0].get("geometry") or [[from_lat, from_lng], [to_lat, to_lng]]
+        if len(geom) < 2:
+            geom = [[from_lat, from_lng], [to_lat, to_lng]]
+
+        lats = [p[0] for p in geom]
+        lngs = [p[1] for p in geom]
+        min_lat, max_lat = min(lats) - 0.25, max(lats) + 0.25
+        min_lng, max_lng = min(lngs) - 0.25, max(lngs) + 0.25
+
+        # 1. Local MongoDB curated cities/towns/districts
+        candidates = await db.locations.find(
+            {
+                "type": {"$in": ["city", "town", "district", "hill_station", "religious"]},
+                "lat": {"$gte": min_lat, "$lte": max_lat},
+                "lng": {"$gte": min_lng, "$lte": max_lng},
+                "stale": {"$ne": True},
+            },
+            LOC_OUT,
+        ).limit(150).to_list(150)
+
+        # 2. Sample interior points along the OSRM highway polyline and find main cities/taluk HQs via Google Places (New)
+        total_km = haversine(frm, to)
+        n_samples = min(8, max(3, int(total_km / 28)))
+        poly = downsample(geom, 120)
+        interior = [poly[round(len(poly) * (i + 1) / (n_samples + 1))] for i in range(n_samples)]
+
+        gkey = os.environ.get("GOOGLE_PLACES_API_KEY", "").strip()
+        major_names: set[str] = set()
+        if gkey and interior:
+            headers = {
+                "X-Goog-Api-Key": gkey,
+                "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.location,places.types,places.addressComponents",
+            }
+            async with httpx.AsyncClient(timeout=8) as hc:
+                async def fetch_pt(pt):
+                    try:
+                        res = await hc.post(
+                            "https://places.googleapis.com/v1/places:searchNearby",
+                            json={
+                                "locationRestriction": {"circle": {"center": {"latitude": pt[0], "longitude": pt[1]}, "radius": 20000.0}},
+                                "includedTypes": ["locality"],
+                                "maxResultCount": 10,
+                                "languageCode": "en",
+                                "regionCode": "IN",
+                            },
+                            headers=headers,
+                        )
+                        if res.status_code == 200:
+                            return [d for d in (_from_google_place(p) for p in res.json().get("places", [])) if d]
+                    except Exception as exc:
+                        logger.debug("google route-cities sample failed: %s", exc)
+                    return []
+
+                batches = await asyncio.gather(*(fetch_pt(pt) for pt in interior))
+                for batch in batches:
+                    candidates.extend(batch)
+
+            # Also resolve any taluk/district HQs (e.g. Tumakuru, Nelamangala, Sira) mentioned in addressComponents
+            seen_names = {norm(c.get("name", "")) for c in candidates}
+            missing_hqs = []
+            for c in list(candidates):
+                for hq in (c.get("sub_district"), c.get("district")):
+                    if not hq or "division" in hq.lower():
+                        continue
+                    if norm(hq) not in seen_names and not any(norm(hq) == norm(x[0]) for x in missing_hqs):
+                        missing_hqs.append((hq, c.get("state", "")))
+            if missing_hqs:
+                async def fetch_hq(hq_name, st_name):
+                    try:
+                        hits = await google_search(f"{hq_name} city, {st_name}" if st_name else hq_name, 1)
+                        return [{**h, "name": hq_name, "_is_hq": True} for h in hits[:1]]
+                    except Exception:
+                        return []
+                hq_batches = await asyncio.gather(*(fetch_hq(h, s) for h, s in missing_hqs[:10]))
+                for hb in hq_batches:
+                    candidates.extend(hb)
+
+        # Load official LGD district & sub-district (Taluk/Mandal/Tehsil) names in the relevant states
+        from lgd import norm as lgd_norm
+        states = list({c.get("state") for c in candidates if c.get("state")})
+        if states:
+            st_docs = await db.lgd_states.find({"norm": {"$in": [lgd_norm(s) for s in states]}}, {"_id": 0, "code": 1}).to_list(10)
+            scodes = [s["code"] for s in st_docs]
+            if scodes:
+                async for drow in db.lgd_districts.find({"state_code": {"$in": scodes}}, {"_id": 0, "norm": 1}):
+                    major_names.add(drow["norm"])
+                async for srow in db.lgd_subdistricts.find({"state_code": {"$in": scodes}}, {"_id": 0, "norm": 1}):
+                    major_names.add(srow["norm"])
+
+        scored = []
+        for c in candidates:
+            if "division" in (c.get("name") or "").lower():
+                continue
+            if haversine(c, frm) < 12 or haversine(c, to) < 12:
+                continue
+            idx, dist = min(((i, haversine({"lat": p[0], "lng": p[1]}, c)) for i, p in enumerate(poly)), key=lambda x: x[1])
+            if dist <= 18.0:
+                cn = lgd_norm(c.get("name", ""))
+                is_major = bool(c.get("_is_hq")) or c.get("source") == "travoo" or (cn in major_names) or (cn.rstrip("u") in {m.rstrip("u") for m in major_names})
+                scored.append((0 if is_major else 1, idx, dist, c))
+
+        majors = [x for x in scored if x[0] == 0]
+        pool = majors if majors else scored
+        pool.sort(key=lambda x: (x[1], x[2]))
+        out = []
+        for _, _, _, c in pool:
+            if any(norm(o["name"]) == norm(c["name"]) or haversine(o, c) < 12.0 for o in out):
+                continue
+            d_out = public(c)
+            d_out.pop("_is_hq", None)
+            out.append(d_out)
+            if len(out) >= 12:
+                break
+
+        if out:
+            await cache_set(key, out, timedelta(days=14))
+        return {"cities": out[:limit]}
 
     @r.get("/route/estimate")  # backwards-compatible
     async def legacy_estimate(points: str = Query(max_length=800)):
@@ -715,4 +933,5 @@ def get_router(db, get_admin: Callable) -> APIRouter:
                 "outdated": await db.locations.count_documents({"stale": True}),
                 "pending_requests": await db.missing_locations.count_documents({"status": "pending"})}
 
+    r.nominatim_reverse = nominatim_reverse
     return r
