@@ -12,7 +12,7 @@ export const fmtDur = (m: number) => `${Math.floor(m / 60)}h ${String(m % 60).pa
 
 export function RideCard({ trip, seats = 1 }: { trip: any; seats?: number }) {
   const { colors } = useTheme();
-  const { t, fmtDate } = useI18n();
+  const { t, fmtDate, fmtTime } = useI18n();
   const router = useRouter();
   const v = trip.vehicle || {};
   return (
@@ -25,11 +25,11 @@ export function RideCard({ trip, seats = 1 }: { trip: any; seats?: number }) {
         </View>
         <View style={{ flex: 1, gap: space.md }}>
           <View>
-            <T size={16} weight="800">{trip.time} · {trip.origin.name}</T>
+            <T size={16} weight="800">{fmtTime(trip.time)} · {trip.origin.name}</T>
             <T size={12} color={colors.muted} numberOfLines={1}>{trip.pickup_point}</T>
           </View>
           <View>
-            <T size={16} weight="800">{trip.arrival_time} · {trip.destination.name}</T>
+            <T size={16} weight="800">{fmtTime(trip.arrival_time)} · {trip.destination.name}</T>
             <T size={12} color={colors.muted} numberOfLines={1}>{trip.drop_point}</T>
           </View>
         </View>
@@ -40,7 +40,7 @@ export function RideCard({ trip, seats = 1 }: { trip: any; seats?: number }) {
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm, alignItems: "center" }}>
         <Badge icon="calendar-outline" label={fmtDate(trip.date)} tone="muted" />
-        <Badge icon="time-outline" label={`${fmtDur(trip.duration_min)} · ~${trip.distance_km} km`} tone="muted" />
+        <Badge icon="time-outline" label={`${fmtDur(trip.duration_min)} · ${trip.route_source === "osrm" ? "" : "~"}${trip.distance_km} km`} tone="muted" />
         <Badge icon="person-outline" label={t("ride.seats_left", { n: trip.seats_available })} tone={trip.seats_available ? "info" : "error"} />
         {trip.instant_booking ? <Badge icon="flash" label={t("trip.instant")} tone="warning" /> : null}
         {trip.match?.type === "along_route" ? <Badge testID={`ride-along-route-${trip.trip_id}`} icon="git-merge-outline" label={t("geo.along_route", { n: trip.match.pickup_km, time: trip.match.pickup_eta ?? "" })} tone="accent" /> : null}

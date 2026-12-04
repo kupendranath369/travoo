@@ -1,7 +1,7 @@
 import Ionicons from "@react-native-vector-icons/ionicons";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
-import { useRouter } from "expo-router";
+import { useRouter, useSegments } from "expo-router";
 import React from "react";
 import {
   ActivityIndicator,
@@ -36,9 +36,13 @@ type TProps = TextProps & {
 };
 
 /** App text: Plus Jakarta Sans for Latin scripts, system native fonts for Indic/Perso-Arabic scripts. */
-export function T({ size = 14, weight = "400", color, center, style, ...rest }: TProps) {
+// Serif (Times-style) text reads smaller than sans at the same size, so small sizes get a bigger lift.
+export const fs = (size: number) => (size <= 14 ? size + 2 : size + Math.round(size * 0.08));
+
+export function T({ size: base = 14, weight = "400", color, center, style, ...rest }: TProps) {
   const { colors } = useTheme();
   const { latin, rtl } = useI18n();
+  const size = latin ? fs(base) : base;
   const font: TextStyle = latin ? { fontFamily: FONT[weight] } : { fontWeight: weight };
   return (
     <Text
@@ -212,8 +216,10 @@ export function Badge({ label, tone = "info", icon, testID }: { label: string; t
 export function Header({ title, right, back = true, testID }: { title: string; right?: React.ReactNode; back?: boolean; testID?: string }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const inTabs = useSegments()[0] === "(tabs)";
   const { colors } = useTheme();
   const { rtl } = useI18n();
+  back = back && !inTabs;
   return (
     <View testID={testID} style={{ paddingTop: insets.top + space.sm, paddingBottom: space.md, paddingHorizontal: space.lg, backgroundColor: colors.surfaceSecondary, borderBottomWidth: 1, borderBottomColor: colors.border, flexDirection: "row", alignItems: "center", gap: space.md }}>
       {back ? (
@@ -348,7 +354,8 @@ const useStyles = makeStyles((c) => ({
     borderColor: c.border,
     backgroundColor: c.surfaceSecondary,
     paddingHorizontal: space.md,
-    fontSize: 15,
+    fontSize: 17,
+    fontFamily: "PJS-Regular",
     color: c.onSurface,
   },
 }));

@@ -23,7 +23,35 @@ export async function setAdminToken(t: string | null, remember = false) {
 }
 
 export const getAdminToken = () => token;
-export const adminFileUrl = (fid: string) => `${API_BASE}/files/${fid}?token=${encodeURIComponent(token ?? "")}`;
+export const adminFileUrl = (fid: string) => `${API_BASE}/files/${encodeURIComponent(fid)}?token=${encodeURIComponent(token ?? "")}`;
+
+/** Request a short-lived (5 min) HMAC-signed private document viewing link. */
+export async function adminSignedFileUrl(fid: string): Promise<string> {
+  const { sig } = await adminApi<{ sig: string; expires_in: number }>(`/files/${encodeURIComponent(fid)}/sign`, { method: "POST" });
+  return `${API_BASE}/files/${encodeURIComponent(fid)}?sig=${encodeURIComponent(sig)}`;
+}
+
+/** Download a CSV report from an authenticated admin endpoint (web). */
+export async function adminDownloadCsv(path: string, filename: string): Promise<string> {
+  const t = await loadAdminToken();
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: t ? { Authorization: `Bearer ${t}` } : {},
+  });
+  if (!res.ok) throw new Error("Failed to export CSV");
+  const csvText = await res.text();
+  if (typeof window !== "undefined" && typeof document !== "undefined") {
+    const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+  return csvText;
+}
 
 export class AdminAuthError extends Error {}
 

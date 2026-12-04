@@ -6,6 +6,8 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, publicPhoto } from "@/src/api";
+import { DriverReviews } from "@/src/components/DriverReviews";
+import { FeatureCard } from "@/src/components/FeatureCard";
 import { OsmMap } from "@/src/components/OsmMap";
 import { fmtDur } from "@/src/components/RideCard";
 import { useToast } from "@/src/components/toast";
@@ -18,7 +20,7 @@ export default function TripScreen() {
   const { id, seats: s0 } = useLocalSearchParams<{ id: string; seats?: string }>();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { t, fmtDate } = useI18n();
+  const { t, fmtDate, fmtTime } = useI18n();
   const router = useRouter();
   const toast = useToast();
   const [trip, setTrip] = useState<any>(null);
@@ -75,16 +77,16 @@ export default function TripScreen() {
       <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: insets.bottom + space.xl }}>
         <Card style={{ gap: space.md }}>
           <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-            <T weight="700" color={colors.muted}>{fmtDate(trip.date, { weekday: "long", day: "numeric", month: "long" })}</T>
+            <T weight="700" color={colors.muted}>{fmtDate(trip.date, { weekday: "short", day: "2-digit", month: "short", year: "numeric" })}</T>
             <Badge testID="trip-status" label={t(`status.${trip.status}`)} tone={statusTone(trip.status)} />
           </View>
           {[
-            [trip.time, trip.origin, trip.pickup_point, colors.brandPrimary],
+            [fmtTime(trip.time), trip.origin, trip.pickup_point, colors.brandPrimary],
             ...trip.stops.map((s: any) => ["", s, t("trip.stops"), colors.muted]),
-            [trip.arrival_time, trip.destination, trip.drop_point, colors.brandTertiary],
+            [fmtTime(trip.arrival_time), trip.destination, trip.drop_point, colors.brandTertiary],
           ].map(([tm, l, sub, c]: any, i: number) => (
             <View key={i} style={{ flexDirection: "row", gap: space.md }}>
-              <T weight="800" style={{ width: 48 }}>{tm}</T>
+              <T weight="800" style={{ width: 76 }}>{tm}</T>
               <Ionicons name={i === 0 ? "radio-button-on" : "location"} size={18} color={c} />
               <View style={{ flex: 1 }}>
                 <T weight="800">{l.name}</T>
@@ -94,7 +96,7 @@ export default function TripScreen() {
           ))}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
             <Badge icon="speedometer-outline" label={`${t("ride.distance")} ${trip.route_source === "osrm" ? "" : "~"}${trip.distance_km} km`} tone="muted" />
-            <Badge icon="time-outline" label={`${t("ride.duration")} ${fmtDur(trip.duration_min)} (${t("ride.est")})`} tone="muted" />
+            <Badge icon="time-outline" label={`${t("ride.duration")} ${fmtDur(trip.duration_min)}${trip.route_source === "osrm" ? "" : ` (${t("ride.est")})`}`} tone="muted" />
             <Badge icon={trip.instant_booking ? "flash" : "hand-left-outline"} label={trip.instant_booking ? t("trip.instant") : t("trip.request")} tone="warning" />
           </View>
           <OsmMap testID="trip-route-map" style={{ height: 200 }}
@@ -130,16 +132,20 @@ export default function TripScreen() {
           <Btn small variant="ghost" icon="person-outline" label={t("v2.view_profile")} onPress={() => router.push(`/user/${trip.driver_id}`)} testID="trip-driver-profile-link" />
         </Card>
 
-        {trip.cost_breakdown ? (
-          <Card testID="trip-cost-breakdown" style={{ gap: 2 }}>
-            <T weight="800">{t("v2.breakdown")}</T>
-            <T size={13}>{t("v2.fuel_cost")}: {trip.cost_breakdown.distance_km} km ÷ {trip.cost_breakdown.mileage} × ₹{trip.cost_breakdown.fuel_price} = {inr(trip.cost_breakdown.fuel_cost)}</T>
-            <T size={13}>{t("v2.tolls")}: {inr(trip.cost_breakdown.tolls)}{trip.cost_breakdown.tolls_estimated ? ` (${t("ride.est")})` : ""} · {t("v2.maintenance")}: {inr(trip.cost_breakdown.maintenance_cost)}</T>
-            <T size={13} weight="700">{t("v2.total_cost")}: {inr(trip.cost_breakdown.total)} ÷ {trip.cost_breakdown.sharers} = {inr(trip.cost_breakdown.recommended)} ({t("v2.recommended")})</T>
-            <T size={13} weight="800" color={colors.brandPrimary}>{t("v2.your_price")}: {inr(trip.price)}</T>
-            <T size={11} color={colors.muted}>{t("v2.cost_note")}</T>
+        {!trip.is_driver ? (
+          <DriverReviews avg={trip.driver.rating_avg} count={trip.driver.rating_count} reviews={trip.driver_reviews ?? []} onSeeAll={() => router.push(`/user/${trip.driver_id}`)} />
+        ) : null}
+
+        {trip.is_driver && trip.status === "scheduled" && trip.seats_available > 0 ? <FeatureCard tripId={trip.trip_id} /> : null}
+
+        {trip.price_suggestion || trip.cost_breakdown ? (
+          <Card testID="trip-price-suggestion" style={{ gap: 2 }}>
+            <T size={13} weight="800" color={colors.brandPrimary}>{t("trip.suggested_price")}: {inr(trip.price)}</T>
+            {trip.is_driver && trip.price_suggestion ? <T size={12} color={colors.muted}>{t("offer.suggested_label")}: {inr(trip.price_suggestion.recommended)} {t("offer.per_person_short")}</T> : null}
+            <T size={11} color={colors.muted}>Set by the driver to share travel costs. Not a fuel bill or a fixed fare.</T>
           </Card>
         ) : null}
+
 
         <Card style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
           <View>
@@ -197,10 +203,10 @@ export default function TripScreen() {
                 <Field testID="trip-edit-drop" label={t("offer.drop")} value={edit.drop_point} onChangeText={(x) => setEdit({ ...edit, drop_point: x })} />
                 <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                   <T weight="600">{t("offer.seats")}</T>
-                  <Stepper testID="trip-edit-seats" value={edit.seats} min={Math.max(1, booked)} onChange={(x) => setEdit({ ...edit, seats: x })} />
+                  <Stepper testID="trip-edit-seats" value={edit.seats} min={Math.max(1, booked)} max={["hatchback", "sedan", "other"].includes(trip.vehicle?.vtype) ? 3 : 8} onChange={(x) => setEdit({ ...edit, seats: x })} />
                 </View>
                 <Field testID="trip-edit-notes" label={t("offer.notes")} value={edit.notes} onChangeText={(x) => setEdit({ ...edit, notes: x })} multiline />
-                <Btn testID="trip-edit-save" label={t("common.save")} loading={busy === "edit"} onPress={async () => { setBusy("edit"); try { await api(`/trips/${id}`, { method: "PUT", body: edit }); setEdit(null); await load(); } catch (e: any) { setActionErr(e.message); } setBusy(""); }} />
+                <Btn testID="trip-edit-save" label={t("common.save")} loading={busy === "edit"} onPress={async () => { setBusy("edit"); try { setActionErr(""); await api(`/trips/${id}`, { method: "PUT", body: edit }); setEdit(null); await load(); } catch (e: any) { setActionErr(e.message); } setBusy(""); }} />
               </Card>
             ) : null}
             {trip.status === "scheduled" ? (

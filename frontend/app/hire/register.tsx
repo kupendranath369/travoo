@@ -1,110 +1,154 @@
-import { useFocusEffect } from "expo-router";
+import Ionicons from "@react-native-vector-icons/ionicons";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, Loc, locPayload } from "@/src/api";
-import { useAuth } from "@/src/auth";
-import { TimeChips } from "@/src/components/DateChips";
-import { DocPhotos } from "@/src/components/DocPhotos";
-import { LocationField } from "@/src/components/LocationField";
+import { api } from "@/src/api";
+import { formatHomeLabel, HomeLocationModal, homePayload, homeToTaluk } from "@/src/components/localdriver/HomeLocationModal";
+import { float, ITEM_LABEL, Progress, PRO_STATUS } from "@/src/components/localdriver/parts";
+import { Draft, StepBasic, StepDocs, StepServices } from "@/src/components/localdriver/steps";
 import { useToast } from "@/src/components/toast";
-import { Badge, Btn, Card, Chip, Field, Header, Loading, Stepper, T, space, statusTone } from "@/src/components/ui";
-import { useI18n } from "@/src/i18n";
+import { Badge, Btn, Card, ErrorBox, Header, Loading, T, space } from "@/src/components/ui";
 import { useTheme } from "@/src/theme";
 
-const VTYPES = ["hatchback", "sedan", "suv", "muv", "luxury", "automatic", "ev"];
-const LANGS = ["Hindi", "English", "Tamil", "Telugu", "Kannada", "Marathi", "Bengali", "Malayalam", "Gujarati", "Punjabi", "Odia", "Urdu", "Assamese"];
+const LABELS = ["Basic Info", "Documents", "Service & Vehicle"];
 
-export default function ProRegister() {
+function StatusView({ me, onFix, onHomeUpdated }: { me: any; onFix: () => void; onHomeUpdated: (r: any) => void }) {
+  const { colors } = useTheme();
+  const router = useRouter();
+  const [editHome, setEditHome] = useState(false);
+  const p = me.profile;
+  const st = PRO_STATUS[p.status] ?? PRO_STATUS.under_review;
+  const fix = p.status === "rejected" || p.status === "resubmit";
+  const approved = p.status === "approved";
+  return (
+    <View style={{ gap: space.lg }}>
+      <Card testID="pro-status-card" style={[float, { alignItems: "center", gap: space.md, paddingVertical: space.xl, borderWidth: 0 }]}>
+        <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: colors.accentSoft, alignItems: "center", justifyContent: "center" }}>
+          <Ionicons name={st.icon} size={36} color={st.tone === "success" ? colors.success : st.tone === "error" ? colors.error : colors.brandTertiary} />
+        </View>
+        <Badge testID="pro-status-badge" label={st.label} tone={st.tone} />
+        <T center size={14} color={colors.muted}>{st.text}</T>
+      </Card>
+      {fix && p.admin_note ? (
+        <Card testID="pro-admin-reason" style={{ gap: space.xs }}>
+          <T weight="800">Reason from Travoo</T>
+          <T size={13}>{p.admin_note}</T>
+          {(p.resubmit_items ?? []).map((k: string) => <T key={k} size={13} color={colors.error}>• {ITEM_LABEL[k] ?? k}</T>)}
+        </Card>
+      ) : null}
+      <Card testID="pro-details-card" style={{ gap: 4 }}>
+        <T weight="800">Verification details</T>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+          <T testID="pro-details-home" size={13} style={{ flex: 1 }}>Home: {formatHomeLabel(p.home)}</T>
+          {approved ? (
+            <Pressable testID="pro-home-change" onPress={() => setEditHome(true)} hitSlop={8}>
+              <T size={13} weight="700" color={colors.brandPrimary}>Change</T>
+            </Pressable>
+          ) : null}
+        </View>
+        <T size={13}>Languages: {(p.languages ?? []).join(", ")}</T>
+        <T size={13}>Licence: {p.licence_no} · valid until {p.licence_expiry}</T>
+        <T size={13}>Services: {(p.services ?? []).map((s: string) => (s === "book" ? "Book a Car" : "Rent a Driver")).join(" + ")}</T>
+      </Card>
+      {fix ? <Btn testID="pro-fix-button" icon="create-outline" label="Fix and resubmit" onPress={onFix} /> : null}
+      {approved ? <Btn testID="pro-open-dashboard" label="Open Local Driver Dashboard" onPress={() => router.replace("/hire/driver")} /> : null}
+      {approved ? <HomeLocationModal visible={editHome} currentHome={p.home} onClose={() => setEditHome(false)} onSaved={onHomeUpdated} /> : null}
+    </View>
+  );
+}
+
+export default function LocalDriverRegister() {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { t } = useI18n();
-  const { user } = useAuth();
+  const router = useRouter();
   const toast = useToast();
+  const { view, service } = useLocalSearchParams<{ view?: string; service?: string }>();
   const [me, setMe] = useState<any>(null);
-  const [city, setCity] = useState<Loc | null>(null);
-  const [f, setF] = useState({ areas: "", licence_no: "", licence_expiry: "", bio: user?.bio ?? "", rate_hourly: "", rate_half_day: "", rate_full_day: "", rate_one_way: "" });
-  const [langs, setLangs] = useState<string[]>([]);
-  const [vt, setVt] = useState<string[]>(["sedan"]);
-  const [days, setDays] = useState<number[]>([0, 1, 2, 3, 4, 5]);
-  const [exp, setExp] = useState(3);
-  const [from, setFrom] = useState("08:00");
-  const [to, setTo] = useState("20:00");
   const [err, setErr] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [step, setStep] = useState(0);
+  const [stepErr, setStepErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: k.startsWith("rate") ? v.replace(/\D/g, "") : v });
-  const toggle = <X,>(arr: X[], x: X, fn: (a: X[]) => void) => fn(arr.includes(x) ? arr.filter((y) => y !== x) : [...arr, x]);
-  const load = useCallback(() => api("/pro/me").then(setMe).catch((e) => setErr(e.message)), []);
+  const [d, setD] = useState<Draft>({ place: null, taluk: null, languages: [], licence_no: "", licence_expiry: "", aadhaar_no: "", services: service === "both" ? ["rent", "book"] : service === "book" ? ["book"] : ["rent"], vehicle_ids: [] });
+  const set = (p: Partial<Draft>) => { setStepErr(""); setD((x) => ({ ...x, ...p })); };
+
+  const load = useCallback(async () => {
+    try {
+      const r = await api("/pro/me");
+      setMe(r);
+      const p = r.profile;
+      if (p?.status === "approved" && view !== "details") return router.replace("/hire/driver");
+      if (p) {
+        setD((x) => ({ ...x, languages: x.languages.length ? x.languages : p.languages ?? [], services: p.services ?? ["rent"], vehicle_ids: x.vehicle_ids.length ? x.vehicle_ids : p.vehicle_ids ?? [],
+          licence_expiry: x.licence_expiry || p.licence_expiry || "",
+          taluk: x.taluk ?? homeToTaluk(p.home) }));
+      }
+    } catch (e: any) { setErr(e.message); }
+  }, [router, view]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  if (!me) return <View style={{ flex: 1 }}><Header title={t("v2.local_register")} /><Loading /></View>;
-  const status = me.profile?.status;
-  const locked = status === "under_review" || status === "approved";
-  const dayNames = t("v2.days").split(",");
+  if (err) return <View style={{ flex: 1 }}><Header title="Local Driver" /><ErrorBox message={err} onRetry={load} /></View>;
+  if (!me) return <View style={{ flex: 1 }}><Header title="Local Driver" /><Loading /></View>;
+  const items: string[] = me.profile?.resubmit_items ?? [];
+  const showStatus = me.profile && !editing && !(me.profile.status === "none");
 
-  const submit = async () => {
-    setErr("");
-    if (!city) return setErr(`${t("v2.city")} *`);
-    if (!langs.length) return setErr(`${t("v2.languages")} *`);
-    if (f.bio.trim().length < 20) return setErr(`${t("v2.about_me")} * (20+)`);
-    if (!f.rate_hourly || !f.rate_half_day || !f.rate_full_day) return setErr(`${t("v2.rate_hourly")} *`);
+  const check = () => {
+    if (step === 0) {
+      if (!d.taluk) return "Choose your home location (taluk)";
+      if (!d.languages.length) return "Select at least one language";
+    }
+    if (step === 1) {
+      if (me.missing.length) return "Upload your licence front, licence back and Aadhaar front";
+      const since = me.profile?.reviewed_at ? new Date(me.profile.reviewed_at).getTime() : 0;
+      const stale = items.filter((k) => ["licence_front", "licence_back", "id_proof"].includes(k) && !me.files.some((f: any) => f.kind === k && new Date(f.created_at).getTime() > since));
+      if (since && stale.length) return "Please upload a new photo for the items marked 'Fix'";
+      if (!me.licence_on_file || items.includes("licence_no")) {
+        if (d.aadhaar_no.replace(/\D/g, "").length !== 12) return "Enter your valid 12-digit Aadhaar number";
+        if (d.licence_no.replace(/\s/g, "").length < 10 && !me.profile?.licence_no) return "Enter your valid driving licence number";
+        if (!/^\d{2}-\d{2}-\d{4}$/.test(d.licence_expiry)) return "Enter licence expiry as DD-MM-YYYY";
+      }
+    }
+    if (step === 2) {
+      if (!d.services.length) return "Choose at least one service";
+      if (d.services.includes("book") && !d.vehicle_ids.length) return "Add or select at least one vehicle for Book a Car";
+    }
+    return "";
+  };
+  const next = async () => {
+    const e = check();
+    setStepErr(e);
+    if (e) return;
+    if (step < 2) return setStep(step + 1);
     setBusy(true);
     try {
-      const r = await api("/pro/register", { body: { city: locPayload(city), areas: f.areas.split(",").map((x) => x.trim()).filter(Boolean), languages: langs, experience_years: exp, licence_no: f.licence_no.replace(/\s/g, ""), licence_expiry: f.licence_expiry, vehicle_types: vt, days, start_time: from, end_time: to, bio: f.bio.trim(), rate_hourly: Number(f.rate_hourly), rate_half_day: Number(f.rate_half_day), rate_full_day: Number(f.rate_full_day), rate_one_way: f.rate_one_way ? Number(f.rate_one_way) : null } });
-      toast(t(`verify.status.${r.status}`));
-      load();
-    } catch (e: any) {
-      setErr(e.message);
-    }
+      const r = await api("/pro/register", { body: { home: homePayload(d.taluk!, d.place),
+        languages: d.languages, licence_no: d.licence_no.trim() || null, licence_expiry: d.licence_expiry || null, aadhaar_no: d.aadhaar_no.replace(/\D/g, "") || null, services: d.services, vehicle_ids: d.services.includes("book") ? d.vehicle_ids : [] } });
+      toast(r.status === "approved" ? "Instant Verification Approved — welcome!" : "Submitted for verification");
+      setEditing(false);
+      setStep(0);
+      await load();
+    } catch (e: any) { setStepErr(e.message); }
     setBusy(false);
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface }}>
-      <Header title={t("v2.local_register")} />
-      <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: space.lg, gap: space.md, paddingBottom: insets.bottom + space.xl }}>
-        <Card style={{ gap: space.xs }}>
-          <T weight="800">{t("v2.local_status")}</T>
-          <Badge testID="pro-status" label={t(`verify.status.${status ?? "not_submitted"}`)} tone={statusTone(status ?? "")} />
-          <T size={12} color={colors.muted}>{user?.name} · {user?.email} · {user?.phone || "—"}</T>
-        </Card>
-        <T weight="800">{t("verify.photos")}</T>
-        <DocPhotos photos={me.photos} editable={!locked && user?.driver_status !== "under_review" && user?.driver_status !== "approved"} onUploaded={load} />
-        {locked ? (
-          <Card style={{ gap: 4 }}>
-            <T weight="700">{me.profile.city?.name} · {t("v2.years", { n: me.profile.experience_years })}</T>
-            <T size={13}>{me.profile.bio}</T>
-            <T size={12} color={colors.muted}>{me.profile.languages.join(", ")} · ₹{me.profile.rate_hourly}/h</T>
-          </Card>
-        ) : (
+      <Header title="Driver Registration" />
+      <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: insets.bottom + space.xxl }}>
+        {showStatus ? <StatusView me={me} onFix={() => { setEditing(true); setStep(0); }} onHomeUpdated={(r) => setMe(r)} /> : (
           <>
-            <Card style={{ paddingVertical: space.xs }}><LocationField testID="pro-city-field" label={t("v2.city")} value={city} onChange={setCity} icon="business-outline" /></Card>
-            <Field testID="pro-areas-input" label={t("v2.areas")} value={f.areas} onChangeText={set("areas")} />
-            <T size={13} weight="600" color={colors.muted}>{t("v2.languages")}</T>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>{LANGS.map((l) => <Chip key={l} testID={`pro-lang-${l}`} label={l} active={langs.includes(l)} onPress={() => toggle(langs, l, setLangs)} />)}</View>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <T weight="600">{t("v2.experience")}: {t("v2.years", { n: exp })}</T>
-              <Stepper testID="pro-exp" value={exp} max={50} onChange={setExp} />
+            <Progress step={step} labels={LABELS} />
+            <T testID="pro-step-title" size={22} weight="800">{["Basic Information", "Document Verification", "Select Services"][step]}</T>
+            {step === 0 ? <StepBasic me={me} d={d} set={set} items={items} /> : step === 1 ? <StepDocs me={me} d={d} set={set} items={items} reload={load} /> : <StepServices me={me} d={d} set={set} items={items} reload={load} />}
+            {stepErr ? <T testID="pro-error" color={colors.error}>{stepErr}</T> : null}
+            <View style={{ flexDirection: "row", gap: space.sm }}>
+              {step > 0 ? <Btn testID="pro-back-button" variant="outline" icon="arrow-back" label="Back" onPress={() => { setStepErr(""); setStep(step - 1); }} /> : null}
+              <Btn style={{ flex: 1 }} variant={step === 2 ? "primary" : "navy"} testID={step === 2 ? "pro-submit-button" : "pro-next-button"} icon={step === 2 ? "shield-checkmark-outline" : "arrow-forward"}
+                label={step === 2 ? "Submit for Verification" : "Next"} loading={busy} onPress={next} />
             </View>
-            <Field testID="pro-licence-input" label={t("verify.licence")} value={f.licence_no} onChangeText={(v) => set("licence_no")(v.toUpperCase())} autoCapitalize="characters" />
-            <Field testID="pro-licence-exp-input" label={t("verify.licence_exp")} value={f.licence_expiry} onChangeText={set("licence_expiry")} placeholder="31-12-2035" maxLength={10} />
-            <T size={13} weight="600" color={colors.muted}>{t("v2.vehicle_types")}</T>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>{VTYPES.map((v) => <Chip key={v} testID={`pro-vt-${v}`} label={v.toUpperCase()} active={vt.includes(v)} onPress={() => toggle(vt, v, setVt)} />)}</View>
-            <T size={13} weight="600" color={colors.muted}>{t("v2.availability")}</T>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>{dayNames.map((d, i) => <Chip key={d} testID={`pro-day-${i}`} label={d} active={days.includes(i)} onPress={() => toggle(days, i, setDays)} />)}</ScrollView>
-            <T size={13} weight="600" color={colors.muted}>{t("v2.from_time")}: {from}</T>
-            <TimeChips value={from} onChange={setFrom} />
-            <T size={13} weight="600" color={colors.muted}>{t("v2.to_time")}: {to}</T>
-            <TimeChips value={to} onChange={setTo} />
-            <Field testID="pro-bio-input" label={`${t("v2.about_me")} (${f.bio.length}/500)`} value={f.bio} onChangeText={set("bio")} multiline maxLength={500} placeholder={t("v2.about_me_ph")} />
-            <Field testID="pro-rate-hourly" label={t("v2.rate_hourly")} value={f.rate_hourly} onChangeText={set("rate_hourly")} keyboardType="number-pad" />
-            <Field testID="pro-rate-half" label={t("v2.rate_half")} value={f.rate_half_day} onChangeText={set("rate_half_day")} keyboardType="number-pad" />
-            <Field testID="pro-rate-full" label={t("v2.rate_full")} value={f.rate_full_day} onChangeText={set("rate_full_day")} keyboardType="number-pad" />
-            <Field testID="pro-rate-oneway" label={t("v2.rate_one_way")} value={f.rate_one_way} onChangeText={set("rate_one_way")} keyboardType="number-pad" />
-            {err ? <T testID="pro-error" color={colors.error}>{err}</T> : null}
-            <Btn testID="pro-submit-button" label={t("verify.submit")} onPress={submit} loading={busy} />
           </>
         )}
       </KeyboardAwareScrollView>

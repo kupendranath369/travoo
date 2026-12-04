@@ -1,5 +1,5 @@
 import Ionicons from "@react-native-vector-icons/ionicons";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Switch, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
@@ -8,8 +8,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, Loc, locPayload } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { DateField } from "@/src/components/Calendar";
+import { formatClock } from "@/src/components/ClockTimePicker";
 import { TimeChips, isoDate } from "@/src/components/DateChips";
 import { LocationField, LocationSearchModal } from "@/src/components/LocationField";
+import { MapPicker } from "@/src/components/MapPicker";
 import { NearbyChips } from "@/src/components/NearbyChips";
 import { OsmMap } from "@/src/components/OsmMap";
 import { fmtDur } from "@/src/components/RideCard";
@@ -31,11 +33,13 @@ export default function OfferScreen() {
   const { t } = useI18n();
   const { user, refresh } = useAuth();
   const router = useRouter();
+  const { request_id } = useLocalSearchParams<{ request_id?: string }>();
   const toast = useToast();
   const [vehicles, setVehicles] = useState<any[] | null>(null);
   const [o, setO] = useState<Loc | null>(null);
   const [d, setD] = useState<Loc | null>(null);
   const [stops, setStops] = useState<Loc[]>([]);
+  const [routeCities, setRouteCities] = useState<Loc[]>([]);
   const [stopOpen, setStopOpen] = useState(false);
   const [pickup, setPickup] = useState("");
   const [drop, setDrop] = useState("");
@@ -46,16 +50,15 @@ export default function OfferScreen() {
   const [vid, setVid] = useState<string | null>(null);
   const [instant, setInstant] = useState(true);
   const [notes, setNotes] = useState("");
-  const [fuelPrice, setFuelPrice] = useState("");
-  const [mileage, setMileage] = useState("");
-  const [tolls, setTolls] = useState("0");
-  const [maint, setMaint] = useState("2");
-  const [mode, setMode] = useState<"equal" | "passenger">("equal");
+  const [caps] = useState<Record<string, number>>({ hatchback: 3, sedan: 3, suv: 8, muv: 8, other: 3 });
+  const [rules, setRules] = useState<{ rate_per_km: Record<string, number>; base_fare: number; min_fare: number; max_price_factor: number } | null>(null);
+  const [priceTouched, setPriceTouched] = useState(false);
+  const [pin, setPin] = useState<{ kind: "pickup" | "drop" } | null>(null);
+  const [pickupPin, setPickupPin] = useState<{ lat: number; lng: number } | null>(null);
+  const [dropPin, setDropPin] = useState<{ lat: number; lng: number } | null>(null);
   const [routes, setRoutes] = useState<{ source: string; routes: any[] } | null>(null);
   const [choice, setChoice] = useState(0);
-  const [tollsTouched, setTollsTouched] = useState(false);
   const road = routes?.routes[choice] ? { ...routes.routes[choice], source: routes.source.startsWith("osrm") ? "osrm" : "estimate" } : null;
-  const [cap, setCap] = useState(1.5);
   const [retOn, setRetOn] = useState(false);
   const [retDate, setRetDate] = useState<string | null>(null);
   const [retTime, setRetTime] = useState("17:00");
@@ -73,6 +76,27 @@ export default function OfferScreen() {
     }, [refresh]),
   );
 
+  // Pre-fill Offer a Ride when driver taps "Offer a Ride" on a passenger demand notification
+  useEffect(() => {
+    if (!request_id) return;
+    api(`/ride-requests/${request_id}/driver-view`)
+      .then((req) => {
+        if (req.origin) setO(req.origin);
+        if (req.destination) setD(req.destination);
+        if (req.pickup_address) setPickup(req.pickup_address);
+        if (req.drop_address) setDrop(req.drop_address);
+        if (req.date) setDate(req.date);
+        if (req.time) setTime(req.time);
+        if (req.seats) setSeats(Math.max(1, Math.min(8, Number(req.seats))));
+        if (req.preferred_price) {
+          setPrice(String(req.preferred_price));
+          setPriceTouched(true);
+        }
+        toast("Pre-filled from passenger ride request — review & edit before publishing");
+      })
+      .catch(() => {});
+  }, [request_id, toast]);
+
   const est = useMemo(() => {
     if (!o || !d) return null;
     const pts = [o, ...stops, d];
@@ -87,6 +111,12 @@ export default function OfferScreen() {
   }, [o, d, stops, time, routes, choice]);
 
   const veh0 = vehicles?.find((v) => v.vehicle_id === vid);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const pinInitial = useMemo(() => (pin?.kind === "drop" ? dropPin ?? (d ? { lat: d.lat, lng: d.lng } : null) : pickupPin ?? (o ? { lat: o.lat, lng: o.lng } : null)), [pin]);
+  const maxSeats = veh0 ? Math.min(veh0.seats, caps[veh0.vtype] ?? 3) : 3;
+  useEffect(() => {
+    setSeats((s) => Math.min(Math.max(1, s), maxSeats));
+  }, [maxSeats]);
   useEffect(() => {
     setChoice(0);
     if (!o || !d) return setRoutes(null);
@@ -94,27 +124,26 @@ export default function OfferScreen() {
     api(`/geo/route?points=${pts}`).then(setRoutes).catch(() => setRoutes(null));
   }, [o, d, stops]);
   useEffect(() => {
-    if (!tollsTouched && road && road.source === "osrm") setTolls(String(road.toll_estimate ?? 0));
-  }, [road?.toll_estimate, road?.source, tollsTouched]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!o || !d) return setRouteCities([]);
+    api<{ cities: Loc[] }>(`/geo/route-cities?from_lat=${o.lat}&from_lng=${o.lng}&to_lat=${d.lat}&to_lng=${d.lng}`)
+      .then((r) => setRouteCities(r.cities ?? []))
+      .catch(() => setRouteCities([]));
+  }, [o, d]);
   useEffect(() => {
-    if (veh0?.mileage) setMileage(String(veh0.mileage));
-    api(`/fuel-prices?state=${encodeURIComponent(o?.state ?? "")}`).then((r) => {
-      const fp = r.prices[veh0?.fuel_type ?? "petrol"];
-      if (fp) setFuelPrice(String(fp.price));
-      setMaint(String(r.maintenance_per_km));
-      setCap(r.max_price_factor);
-    }).catch(() => {});
-  }, [o?.state, veh0?.vehicle_id, veh0?.fuel_type, veh0?.mileage]);
+    api("/settings").then((s) => setRules(s.pricing)).catch(() => {});
+  }, []);
 
+  // Suggested contribution per person: road km x vehicle-category rate / passenger seats (+ base fare), set by Travoo admin
   const cost = useMemo(() => {
     const km = road?.distance_km ?? est?.road;
-    const mil = Number(mileage), fp = Number(fuelPrice);
-    if (!km || !mil || !fp) return null;
-    const fuelUnits = km / mil, fuelCost = fuelUnits * fp, m = km * Number(maint || 0), total = fuelCost + Number(tolls || 0) + m;
-    const sharers = mode === "equal" ? seats + 1 : seats;
-    const rec = Math.max(50, Math.round(total / sharers));
-    return { km, fuelUnits, fuelCost, m, total, sharers, rec, max: Math.round(rec * cap) };
-  }, [road, est, mileage, fuelPrice, maint, tolls, mode, seats, cap]);
+    if (!km || !seats || !rules) return null;
+    const rate = rules.rate_per_km[veh0?.vtype ?? "sedan"] ?? rules.rate_per_km.sedan;
+    const rec = Math.max(rules.min_fare, Math.round((km * rate) / seats + rules.base_fare));
+    return { km, rate, rec, max: Math.max(rec, Math.round(rec * rules.max_price_factor)) };
+  }, [road, est, seats, rules, veh0?.vtype]);
+  useEffect(() => {
+    if (cost && !priceTouched) setPrice(String(cost.rec));
+  }, [cost?.rec, priceTouched]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const bottom = (usesNativeTabs ? insets.bottom : 0) + space.xl;
   if (!user || vehicles === null) return <Loading />;
@@ -154,12 +183,13 @@ export default function OfferScreen() {
     try {
       const trip = await api("/trips", {
         body: { origin: locPayload(o!), destination: locPayload(d!), stops: stops.map(locPayload), pickup_point: pickup.trim(), drop_point: drop.trim(), date, time, seats, price: Number(price), vehicle_id: vid, instant_booking: instant, notes: notes.trim(),
-          fuel_price: Number(fuelPrice) || null, mileage: Number(mileage) || null, tolls: Number(tolls) || 0, tolls_estimated: !tollsTouched, maintenance_per_km: Number(maint || 0), share_mode: mode, route_choice: stops.length ? 0 : choice,
+          route_choice: stops.length ? 0 : choice,
+          pickup_pin: pickupPin, drop_pin: dropPin,
           return_date: retOn ? retDate ?? date : null, return_time: retOn ? retTime : null },
       });
       toast(t("offer.published"));
       setPreview(false);
-      setO(null); setD(null); setStops([]); setPickup(""); setDrop(""); setPrice(""); setNotes("");
+      setO(null); setD(null); setStops([]); setPickup(""); setDrop(""); setPrice(""); setNotes(""); setPickupPin(null); setDropPin(null); setPriceTouched(false);
       router.push(`/trip/${trip.trip_id}`);
     } catch (e: any) {
       setErr(e.message);
@@ -183,8 +213,13 @@ export default function OfferScreen() {
             <T color={colors.muted}>{t("trip.pickup")}: {pickup}</T>
             <T color={colors.muted}>{t("trip.drop")}: {drop}</T>
             {stops.length ? <T color={colors.muted}>{t("trip.stops")}: {stops.map((s) => s.name).join(", ")}</T> : null}
-            <T color={colors.muted}>{veh?.make} {veh?.model} · {veh?.ac ? t("ride.ac") : t("ride.nonac")}</T>
+            <T color={colors.muted}>{veh?.make} {veh?.model} · {veh?.vtype?.toUpperCase()} · {veh?.ac ? t("ride.ac") : t("ride.nonac")}</T>
             <T color={colors.muted}>~{est.road} km · {fmtDur(est.mins)}</T>
+            {cost ? (
+              <View testID="offer-preview-suggestion" style={{ gap: 2, backgroundColor: colors.surfaceTertiary, borderRadius: 12, padding: space.md }}>
+                <T size={13} color={colors.muted}>{t("offer.suggested_label")}: {inr(cost.rec)} {t("offer.per_person_short")}</T>
+              </View>
+            ) : null}
             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
               <T weight="700">{seats} × {inr(Number(price))}</T>
               <T testID="offer-max-earnings" weight="800" color={colors.brandPrimary}>{inr(seats * Number(price))}</T>
@@ -204,9 +239,20 @@ export default function OfferScreen() {
             {o && d && routes ? (
               <View style={{ gap: space.sm }}>
                 <OsmMap testID="offer-route-map"
-                  markers={[o, ...stops, d].map((p, i, a) => ({ lat: p.lat, lng: p.lng, label: p.name, color: i === 0 ? colors.brandPrimary : i === a.length - 1 ? colors.brandTertiary : colors.muted }))}
+                  markers={[
+                    ...[o, ...stops, d].map((p, i, a) => ({ lat: p.lat, lng: p.lng, label: p.name, color: i === 0 ? colors.brandPrimary : i === a.length - 1 ? colors.brandTertiary : colors.muted })),
+                    ...(pickupPin ? [{ ...pickupPin, label: pickup || t("trip.pickup"), color: colors.success }] : []),
+                    ...(dropPin ? [{ ...dropPin, label: drop || t("trip.drop"), color: colors.error }] : []),
+                  ]}
                   lines={routes.routes.map((r, i) => ({ coords: r.geometry, id: i, color: i === choice ? colors.brandPrimary : colors.borderStrong, width: i === choice ? 6 : 4, dashed: !routes.source.startsWith("osrm") })).sort((a, b) => Number(a.id === choice) - Number(b.id === choice))}
                   onLinePress={setChoice} />
+                {est ? (
+                  <View testID="offer-route-summary" style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                    <Ionicons name="speedometer-outline" size={18} color={colors.brandPrimary} />
+                    <T weight="800" style={{ flex: 1 }}>{t("offer.route_summary", { km: est.road, dur: fmtDur(est.mins) })}</T>
+                    <Badge label={road?.source === "osrm" ? "OpenStreetMap" : t("ride.est")} tone={road?.source === "osrm" ? "success" : "warning"} />
+                  </View>
+                ) : null}
                 {routes.routes.length > 1 ? (
                   <View style={{ gap: space.xs }}>
                     <T size={13} weight="600" color={colors.muted}>{t("geo.routes")}</T>
@@ -220,8 +266,10 @@ export default function OfferScreen() {
               </View>
             ) : null}
             <Field testID="offer-pickup-input" label={t("offer.pickup")} value={pickup} onChangeText={setPickup} placeholder="e.g. Silk Board Junction, Gate 2" />
+            {o ? <Btn small variant="outline" icon={pickupPin ? "checkmark-circle" : "pin-outline"} testID="offer-pickup-pin-button" label={pickupPin ? t("offer.pickup_pinned") : t("offer.pin_on_map")} onPress={() => setPin({ kind: "pickup" })} style={{ alignSelf: "flex-start" }} /> : null}
             <NearbyChips loc={o} onPick={setPickup} testID="offer-pickup-nearby" />
             <Field testID="offer-drop-input" label={t("offer.drop")} value={drop} onChangeText={setDrop} placeholder="e.g. Koyambedu Bus Terminus" />
+            {d ? <Btn small variant="outline" icon={dropPin ? "checkmark-circle" : "pin-outline"} testID="offer-drop-pin-button" label={dropPin ? t("offer.drop_pinned") : t("offer.pin_on_map")} onPress={() => setPin({ kind: "drop" })} style={{ alignSelf: "flex-start" }} /> : null}
             <NearbyChips loc={d} onPick={setDrop} testID="offer-drop-nearby" />
             <View style={{ gap: space.sm }}>
               <T size={13} weight="600" color={colors.muted}>{t("offer.stops")}</T>
@@ -236,43 +284,29 @@ export default function OfferScreen() {
               <DateField testID="offer-date" label={t("offer.date")} value={date} onChange={setDate} />
             </View>
             <View style={{ gap: space.xs }}>
-              <T size={13} weight="600" color={colors.muted}>{t("offer.time")}: <T weight="800">{time}</T>{est ? `  ·  ${t("offer.est_arrival")}: ${est.arrival}` : ""}</T>
-              <TimeChips value={time} onChange={setTime} />
+              <T size={13} weight="600" color={colors.muted}>{t("offer.time")}{est ? `  ·  ${t("offer.est_arrival")}: ${formatClock(est.arrival)}` : ""}</T>
+              <TimeChips testID="offer-time" value={time} onChange={setTime} />
             </View>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <T weight="600">{t("offer.seats")}</T>
-              <Stepper testID="offer-seats" value={seats} max={veh?.seats ?? 8} onChange={setSeats} />
+            <View style={{ gap: space.xs }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <T weight="600">{t("offer.seats")}</T>
+                <Stepper testID="offer-seats" value={seats} max={maxSeats} onChange={setSeats} />
+              </View>
+              {veh ? <T testID="offer-seat-limit" size={12} color={colors.muted}>{t("offer.seat_limit", { type: (veh.vtype ?? "").toUpperCase(), n: maxSeats })}</T> : null}
             </View>
-            <Card testID="offer-cost-calculator" style={{ gap: space.sm }}>
-              <T weight="800">{t("v2.cost_title")}</T>
-              {road ? <T testID="offer-road-distance" size={12} color={colors.muted}>{t("v2.road_distance")}: {road.distance_km} km{road.source !== "osrm" ? ` (${t("ride.est")})` : " (OpenStreetMap)"}</T> : null}
-              <View style={{ flexDirection: "row", gap: space.sm }}>
-                <View style={{ flex: 1 }}><Field testID="offer-mileage-input" label={`${t("v2.mileage")} (${veh?.fuel_type === "electric" ? "km/kWh" : veh?.fuel_type === "cng" ? "km/kg" : "km/l"})`} value={mileage} onChangeText={(v) => setMileage(v.replace(/[^\d.]/g, ""))} keyboardType="decimal-pad" /></View>
-                <View style={{ flex: 1 }}><Field testID="offer-fuel-price-input" label={`${t("v2.fuel_price")} (₹/${veh?.fuel_type === "electric" ? "kWh" : veh?.fuel_type === "cng" ? "kg" : "l"})`} value={fuelPrice} onChangeText={(v) => setFuelPrice(v.replace(/[^\d.]/g, ""))} keyboardType="decimal-pad" /></View>
-              </View>
-              <View style={{ flexDirection: "row", gap: space.sm }}>
-                <View style={{ flex: 1 }}><Field testID="offer-tolls-input" label={t("v2.tolls")} value={tolls} onChangeText={(v) => { setTollsTouched(true); setTolls(v.replace(/\D/g, "")); }} keyboardType="number-pad" /></View>
-                <View style={{ flex: 1 }}><Field testID="offer-maint-input" label={t("v2.maintenance")} value={maint} onChangeText={(v) => setMaint(v.replace(/[^\d.]/g, ""))} keyboardType="decimal-pad" /></View>
-              </View>
-              <T size={11} color={colors.brandTertiary}>{!tollsTouched && road?.source === "osrm" ? t("geo.toll_auto", { n: road.toll_km }) : t("v2.tolls_est")}</T>
-              <View style={{ flexDirection: "row", gap: space.sm, flexWrap: "wrap" }}>
-                <Chip testID="offer-mode-equal" label={t("v2.mode_equal")} active={mode === "equal"} onPress={() => setMode("equal")} />
-                <Chip testID="offer-mode-passenger" label={t("v2.mode_passenger")} active={mode === "passenger"} onPress={() => setMode("passenger")} />
-              </View>
+            <Card testID="offer-price-suggestion" style={{ gap: space.sm }}>
+              <T weight="800">{t("offer.suggested_title")}</T>
               {cost ? (
-                <View style={{ gap: 2 }}>
-                  <T size={13}>{t("v2.fuel_cost")}: {cost.km} ÷ {mileage} = {cost.fuelUnits.toFixed(2)} × ₹{fuelPrice} = {inr(cost.fuelCost)}</T>
-                  <T size={13}>{t("v2.maintenance")}: {inr(cost.m)} · {t("v2.tolls")}: {inr(Number(tolls))}</T>
-                  <T size={13} weight="700">{t("v2.total_cost")}: {inr(cost.total)} ÷ {cost.sharers}</T>
-                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                    <T weight="800" color={colors.brandPrimary} testID="offer-recommended">{t("v2.recommended")}: {inr(cost.rec)}</T>
-                    <Btn small variant="outline" label={t("v2.use_recommended")} onPress={() => setPrice(String(cost.rec))} testID="offer-use-recommended" />
+                <>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space.sm }}>
+                    <T testID="offer-recommended" size={22} weight="800" color={colors.brandPrimary} style={{ flex: 1 }}>{inr(cost.rec)} <T size={13} color={colors.muted}>{t("offer.per_person_short")}</T></T>
+                    {priceTouched ? <Btn small variant="outline" label={t("v2.use_recommended")} onPress={() => { setPriceTouched(false); setPrice(String(cost.rec)); }} testID="offer-use-recommended" /> : null}
                   </View>
-                  <T size={11} color={colors.muted}>Max ₹{cost.max} · {t("v2.cost_note")}</T>
-                </View>
-              ) : null}
+                  <T size={11} color={colors.muted}>{t("offer.suggested_note", { km: cost.km, n: cost.max })}</T>
+                </>
+              ) : <T size={12} color={colors.muted}>{t("offer.suggested_wait")}</T>}
             </Card>
-            <Field testID="offer-price-input" label={t("v2.your_price")} value={price} onChangeText={(v) => setPrice(v.replace(/\D/g, ""))} keyboardType="number-pad" placeholder="700" />
+            <Field testID="offer-price-input" label={t("offer.your_price_pp")} value={price} onChangeText={(v) => { setPriceTouched(true); setPrice(v.replace(/\D/g, "")); }} keyboardType="number-pad" placeholder="700" />
             {cost && Number(price) > cost.max ? <T testID="offer-over-cap" size={12} color={colors.error}>{t("v2.over_cap", { n: cost.max })}</T> : null}
             {Number(price) ? <T size={13} color={colors.brandPrimary} weight="700">{t("offer.max_earn")}: {inr(seats * Number(price))}</T> : null}
             <View style={{ gap: space.sm }}>
@@ -282,7 +316,7 @@ export default function OfferScreen() {
                   <Ionicons name="car-sport" size={22} color={colors.brandPrimary} />
                   <View style={{ flex: 1 }}>
                     <T weight="700">{v.make} {v.model}</T>
-                    <T size={12} color={colors.muted}>{v.reg_no} · {v.seats} seats · {v.ac ? t("ride.ac") : t("ride.nonac")}</T>
+                    <T size={12} color={colors.muted}>{v.reg_no} · {(v.vtype ?? "").toUpperCase()} · {Math.min(v.seats, caps[v.vtype] ?? 3)} {t("vehicle.passenger_seats").toLowerCase()} · {v.ac ? t("ride.ac") : t("ride.nonac")}</T>
                   </View>
                 </Pressable>
               ))}
@@ -299,8 +333,8 @@ export default function OfferScreen() {
             {retOn ? (
               <>
                 <DateField testID="offer-return-date" label={t("v2.return_date")} value={retDate ?? date} onChange={setRetDate} />
-                <T size={13} weight="600" color={colors.muted}>{t("v2.return_time")}: {retTime}</T>
-                <TimeChips value={retTime} onChange={setRetTime} />
+                <T size={13} weight="600" color={colors.muted}>{t("v2.return_time")}</T>
+                <TimeChips testID="offer-return-time" value={retTime} onChange={setRetTime} />
               </>
             ) : null}
             {err ? <T testID="offer-error" color={colors.error}>{err}</T> : null}
@@ -308,7 +342,22 @@ export default function OfferScreen() {
           </>
         )}
       </KeyboardAwareScrollView>
-      <LocationSearchModal visible={stopOpen} title={t("offer.add_stop")} onClose={() => setStopOpen(false)} onSelect={(l) => { setStops([...stops, l]); setStopOpen(false); }} />
+      <LocationSearchModal
+        visible={stopOpen}
+        title={t("offer.add_stop")}
+        suggested={routeCities.filter((c) => !stops.some((s) => s.loc_id === c.loc_id || s.name.toLowerCase() === c.name.toLowerCase()))}
+        suggestedTitle="Main cities along your route"
+        onClose={() => setStopOpen(false)}
+        onSelect={(l) => { setStops([...stops, l]); setStopOpen(false); }}
+      />
+      <MapPicker visible={!!pin} title={pin?.kind === "drop" ? t("offer.drop") : t("offer.pickup")}
+        initial={pinInitial}
+        onClose={() => setPin(null)}
+        onConfirm={(l) => {
+          const label = [l.name, l.district].filter(Boolean).join(", ");
+          if (pin?.kind === "drop") { setDropPin({ lat: l.lat, lng: l.lng }); setDrop(label); } else { setPickupPin({ lat: l.lat, lng: l.lng }); setPickup(label); }
+          setPin(null);
+        }} />
     </View>
   );
 }

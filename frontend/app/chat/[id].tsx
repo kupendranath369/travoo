@@ -75,7 +75,7 @@ export default function ChatScreen() {
               {!mine ? <T size={11} weight="700" color={colors.muted}>{item.sender_name}</T> : null}
               <T color={mine ? colors.onBrandPrimary : colors.onSurface}>{item.text}</T>
               <T size={10} color={mine ? colors.onBrandPrimary : colors.muted} style={{ opacity: 0.8, alignSelf: "flex-end" }}>
-                {new Date(item.created_at.endsWith("Z") ? item.created_at : `${item.created_at}Z`).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                {new Date(item.created_at.endsWith("Z") ? item.created_at : `${item.created_at}Z`).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase()}
                 {mine ? `  ${item.status === "read" ? "✓✓ " + t("v2.read") : "✓ " + t("v2.delivered")}` : ""}
               </T>
             </View>
@@ -86,7 +86,7 @@ export default function ChatScreen() {
       {err ? <T testID="chat-error" size={12} color={colors.error} style={{ paddingHorizontal: space.lg }}>{err}</T> : null}
       <KeyboardStickyView offset={{ opened: insets.bottom }}>
         <View style={{ flexDirection: "row", gap: space.sm, padding: space.md, paddingBottom: insets.bottom + space.md, backgroundColor: colors.surfaceSecondary, borderTopWidth: 1, borderTopColor: colors.border }}>
-          <TextInput testID="chat-input" value={text} onChangeText={setText} placeholder={t("chat.ph")} placeholderTextColor={colors.muted} multiline style={{ flex: 1, minHeight: 44, maxHeight: 120, borderRadius: 22, paddingHorizontal: space.lg, paddingTop: 12, backgroundColor: colors.surfaceTertiary, color: colors.onSurface, fontSize: 15 }} />
+          <TextInput testID="chat-input" value={text} onChangeText={setText} placeholder={t("chat.ph")} placeholderTextColor={colors.muted} multiline style={{ flex: 1, minHeight: 44, maxHeight: 120, borderRadius: 22, paddingHorizontal: space.lg, paddingTop: 12, backgroundColor: colors.surfaceTertiary, color: colors.onSurface, fontSize: 17 }} />
           <Pressable testID="chat-send-button" onPress={send} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" }}>
             <Ionicons name="send" size={18} color={colors.onBrandPrimary} />
           </Pressable>

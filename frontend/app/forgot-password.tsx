@@ -23,15 +23,20 @@ export default function ForgotPasswordScreen() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [sent, setSent] = useState(false);
+  const [sentMsg, setSentMsg] = useState("");
 
   const submit = async () => {
-    if (!email || !email.includes("@")) return setErr("Please enter a valid email");
+    const clean = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean)) return setErr("This email or Gmail address doesn't exist. Please enter a valid email.");
     setBusy(true);
     setErr("");
     try {
-      await api("/auth/forgot-password", { body: { email: email.trim().toLowerCase(), portal: portal === "admin" ? "admin" : "app" } });
+      const res = await api<{ status?: string; message?: string }>("/auth/forgot-password", {
+        body: { email: clean, portal: portal === "admin" ? "admin" : "app" },
+      });
       setSent(true);
-      toast("Check your inbox for the reset link");
+      setSentMsg(res.message || `Password reset link has been sent to ${clean}. Please check your email and click the link to reset your password.`);
+      toast("Reset link sent to your email");
     } catch (e: any) {
       setErr(e.message);
     }
@@ -45,8 +50,9 @@ export default function ForgotPasswordScreen() {
         {sent ? (
           <View style={{ gap: space.md, alignItems: "center", paddingVertical: space.xl }}>
             <Ionicons name="mail-open-outline" size={80} color={colors.success} />
-            <T testID="forgot-sent-title" size={20} weight="700" center>Check your email</T>
-            <T center color={colors.muted}>If an account exists for {email}, we&apos;ve sent a link to reset your password. It expires in 30 minutes. Check your spam folder too.</T>
+            <T testID="forgot-sent-title" size={20} weight="700" center>Check Your Email</T>
+            <T center color={colors.muted}>{sentMsg}</T>
+            <T size={12} center color={colors.muted}>The link expires in 30 minutes. Check your Spam folder if you don&apos;t see it.</T>
             <Btn testID="forgot-resend-button" variant="outline" label="Send again" onPress={submit} loading={busy} />
             <Btn testID="forgot-back-button" variant="ghost" label="Back to Login" onPress={back} />
           </View>

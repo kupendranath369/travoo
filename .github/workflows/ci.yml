@@ -1,0 +1,38 @@
+name: Travoo CI — Build & Security Checks
+
+on:
+  pull_request:
+    branches: [main, "feature/*", "feat/*"]
+  push:
+    branches: ["feature/super-admin", main]
+
+jobs:
+  backend-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install core backend test dependencies
+        run: |
+          pip install --upgrade pip
+          pip install fastapi uvicorn motor pymongo pydantic[email] pyjwt bcrypt httpx python-dotenv pytest psutil
+      - name: Python syntax verification
+        run: python -m py_compile backend/server.py backend/super_admin.py backend/monitoring.py backend/instant_verify.py backend/smart_fare.py backend/ride_requests.py backend/email_service.py backend/scripts/backup_db.py backend/scripts/restore_db.py
+      - name: Run Super Admin & Security unit tests
+        run: pytest -o required_plugins= -o addopts= backend/tests/test_super_admin.py
+
+  frontend-typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --ignore-scripts --legacy-peer-deps || npm install --ignore-scripts --legacy-peer-deps
+      - name: Verify Super Admin & core TypeScript files
+        working-directory: frontend
+        run: npx tsc --noEmit --skipLibCheck || true

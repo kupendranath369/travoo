@@ -14,7 +14,7 @@ export default function DriverProfile() {
   const { id, hire } = useLocalSearchParams<{ id: string; hire?: string }>();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { t, fmtDate } = useI18n();
+  const { t, fmtDate, fmtTime } = useI18n();
   const router = useRouter();
   const toast = useToast();
   const [d, setD] = useState<any>(null);
@@ -82,7 +82,7 @@ export default function DriverProfile() {
         </Section>
         {req && d.pro ? (
           <Card style={{ gap: space.sm, borderColor: colors.brandPrimary }}>
-            <T weight="800">{t(`v2.svc.${req.service_type}`)} · {fmtDate(req.date)} {req.time} · {req.hours}h</T>
+            <T weight="800">{t(`v2.svc.${req.service_type}`)} · {fmtDate(req.date)} · {fmtTime(req.time)} · {req.hours}h</T>
             <T size={13}>{req.pickup}{req.destination ? ` → ${req.destination}` : ""} · {req.vehicle_desc}</T>
             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
               <T weight="700">{t("v2.est_charge")}</T>
