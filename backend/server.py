@@ -47,6 +47,8 @@ from ride_requests import (
 )
 from smart_fare import SMART_FARE_INDEXES, get_smart_fare_router
 from instant_verify import evaluate_instant_verification
+from monitoring import get_monitoring_router, metrics
+from super_admin import ADMIN_ROLES, admin_permissions, build_super_admin
 from seed_data import PLACES, POPULAR_ROUTES, STATES
 
 ROOT_DIR = Path(__file__).parent
@@ -734,8 +736,16 @@ class AdminLoginIn(BaseModel):
 
 
 async def admin_out(uid: str) -> dict:
-    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "user_id": 1, "email": 1, "name": 1, "role": 1, "must_change_password": 1, "last_admin_login": 1})
+    u = await db.users.find_one(
+        {"user_id": uid},
+        {"_id": 0, "user_id": 1, "email": 1, "name": 1, "role": 1, "admin_role": 1, "mfa_enabled": 1, "must_change_password": 1, "last_admin_login": 1},
+    )
     u["must_change_password"] = bool(u.get("must_change_password"))
+    u["mfa_enabled"] = bool(u.get("mfa_enabled"))
+    rk = u.get("admin_role") or "super_admin"
+    u["admin_role"] = rk
+    u["role_label"] = (ADMIN_ROLES.get(rk) or ADMIN_ROLES["super_admin"])["label"]
+    u["permissions"] = admin_permissions(u)
     return u
 
 
@@ -750,6 +760,31 @@ async def admin_login(body: AdminLoginIn, request: Request):
         raise HTTPException(401, "Incorrect email or password")
     if user.get("suspended"):
         raise HTTPException(403, "Account suspended")
+    if user.get("mfa_enabled"):
+        code = f"{secrets.randbelow(900000) + 100000}"
+        challenge = "mfa_" + secrets.token_urlsafe(32)
+        await db.admin_mfa_codes.insert_one({
+            "challenge_hash": sha256(challenge),
+            "code_hash": sha256(code),
+            "user_id": user["user_id"],
+            "remember": body.remember,
+            "attempts": 0,
+            "created_at": now(),
+            "expires_at": now() + timedelta(minutes=10),
+            "used_at": None,
+        })
+        asyncio.create_task(
+            send_email_quietly(
+                to=user["email"],
+                subject="Travoo Admin Verification Code",
+                html=f"<p>Your Travoo Super Admin sign-in verification code is <b>{code}</b>. It expires in 10 minutes.</p>",
+                text=f"Your Travoo Super Admin verification code is {code}. It expires in 10 minutes.",
+            )
+        )
+        await audit(user["user_id"], "admin.mfa_sent", user["user_id"], {"ip": ip})
+        parts = user["email"].split("@")
+        masked = parts[0][:2] + "***@" + parts[1] if len(parts) == 2 else "***"
+        return {"mfa_required": True, "challenge_token": challenge, "masked_email": masked}
     raw = "adm_" + secrets.token_urlsafe(40)
     exp = now() + (timedelta(days=ADMIN_REMEMBER_DAYS) if body.remember else timedelta(hours=ADMIN_SESSION_HOURS))
     await db.admin_sessions.insert_one({"token_hash": sha256(raw), "user_id": user["user_id"], "created_at": now(), "expires_at": exp,
@@ -4321,7 +4356,29 @@ smart_fare_router = get_smart_fare_router(
     db, get_user, get_admin, notify, audit, geo_router,
     subdistrict_doc, taluk_snap, request_shape, eligible_local_drivers, trip_area, nearby_area, ledger,
 )
+super_admin_router, require_admin_perm = build_super_admin(
+    db=db,
+    get_admin=get_admin,
+    get_admin_any=get_admin_any,
+    audit_fn=audit,
+    hash_pw_fn=hash_pw,
+    sha256_fn=sha256,
+    admin_out_fn=admin_out,
+    send_email_quietly_fn=send_email_quietly,
+    client_ip_fn=client_ip,
+    admin_session_hours=ADMIN_SESSION_HOURS,
+    admin_remember_days=ADMIN_REMEMBER_DAYS,
+)
+monitoring_router = get_monitoring_router(
+    db=db,
+    require_perm=require_admin_perm,
+    email_configured_fn=email_configured,
+    otp_configured_fn=otp_configured,
+    send_email_quietly_fn=send_email_quietly,
+)
 app.include_router(api)
+app.include_router(super_admin_router, prefix="/api")
+app.include_router(monitoring_router, prefix="/api")
 app.include_router(geo_router)
 app.include_router(ride_request_router)
 app.include_router(smart_fare_router)
@@ -4353,15 +4410,18 @@ async def system_error_alerts(request: Request, call_next):
                 )
         except ValueError:
             pass
+    t0 = time.perf_counter()
     try:
         response = await call_next(request)
     except Exception as exc:
+        metrics.record_request(request.method, request.url.path, 500, (time.perf_counter() - t0) * 1000)
         logger.exception("Unhandled error on %s %s", request.method, request.url.path)
         await admin_alert("system_error", f"Server error on {request.method} {request.url.path}", None, {"error": str(exc)[:300]})
         return _apply_security_headers(
             request,
             Response(content='{"detail":"Something went wrong on our side. Please try again."}', status_code=500, media_type="application/json"),
         )
+    metrics.record_request(request.method, request.url.path, response.status_code, (time.perf_counter() - t0) * 1000)
     if response.status_code >= 500:
         await admin_alert("system_error", f"{response.status_code} on {request.method} {request.url.path}")
     return _apply_security_headers(request, response)
