@@ -28,6 +28,8 @@ import base64
 import json as jsonlib
 
 import hashlib
+import hmac
+import time
 
 from email_service import EmailNotConfigured, EmailSendFailed, email_configured, send_email, send_email_quietly
 try:
@@ -150,7 +152,16 @@ async def ensure_indexes() -> None:
                 logger.error("ensure_indexes(%s.%s): %s", collection, model.document["name"], exc)
 
 
-app = FastAPI(title="Travoo API")
+IS_PROD = os.environ.get("ENV", "").strip().lower() in ("prod", "production")
+if len(JWT_SECRET) < 32:
+    logger.warning("SECURITY WARNING: JWT_SECRET is shorter than 32 characters; rotate to a strong random hex secret before production.")
+
+app = FastAPI(
+    title="Travoo API",
+    docs_url=None if IS_PROD else "/docs",
+    redoc_url=None if IS_PROD else "/redoc",
+    openapi_url=None if IS_PROD else "/openapi.json",
+)
 
 
 @app.get("/health", include_in_schema=False)
@@ -596,11 +607,24 @@ async def login(body: LoginIn, request: Request):
     email = _validate_email_domain(body.email)
     await rate_limit(f"login:ip:{client_ip(request)}", 30, 900)
     await rate_limit(f"login:email:{email}", 10, 900)
+    fail_key = f"login_fail:{email}"
+    fail_doc = await db.rate_limits.find_one({"key": fail_key})
+    if fail_doc and fail_doc.get("count", 0) >= 5:
+        raise HTTPException(429, "Too many failed login attempts. Account temporarily locked for 15 minutes.")
     user = await db.users.find_one({"email": email})
     if not user:
         raise HTTPException(404, "This email or Gmail address doesn't exist.")
     if not user.get("password_hash") or not check_pw(body.password, user["password_hash"]):
+        rec = await db.rate_limits.find_one_and_update(
+            {"key": fail_key},
+            {"$inc": {"count": 1}, "$setOnInsert": {"expires_at": now() + timedelta(minutes=15)}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        if rec and rec.get("count", 0) >= 5:
+            await audit(user["user_id"], "auth.lockout", user["user_id"], {"ip": client_ip(request)})
         raise HTTPException(401, "Incorrect password")
+    await db.rate_limits.delete_one({"key": fail_key})
     if user.get("suspended"):
         raise HTTPException(403, "Account suspended. Contact support.")
     if user.get("role") == "admin":
@@ -1139,16 +1163,58 @@ async def delete_document(fid: str, user: dict = Depends(get_user)):
     return {"ok": True}
 
 
+def make_file_sig(fid: str, uid: str, is_admin: bool = False, ttl: int = 300) -> str:
+    """Create a short-lived HMAC-SHA256 signature scoped to a single file_id and user_id."""
+    exp = int(time.time()) + ttl
+    payload = f"{fid}:{uid}:{1 if is_admin else 0}:{exp}"
+    mac = hmac.new(JWT_SECRET.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{uid}.{1 if is_admin else 0}.{exp}.{mac}"
+
+
+def verify_file_sig(fid: str, sig: str) -> Optional[tuple[str, bool]]:
+    try:
+        uid, adm_flag, exp_s, mac = sig.split(".")
+        exp = int(exp_s)
+        if exp < int(time.time()):
+            return None
+        payload = f"{fid}:{uid}:{adm_flag}:{exp}"
+        expected = hmac.new(JWT_SECRET.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(mac, expected):
+            return None
+        return uid, adm_flag == "1"
+    except Exception:
+        return None
+
+
+@api.post("/files/{fid}/sign")
+async def sign_file_url(fid: str, user: dict = Depends(get_user)):
+    """Return a short-lived (5 min) file-scoped signature so session JWTs aren't leaked in <img> URLs."""
+    f = await db.files.find_one({"file_id": fid}, {"_id": 0, "owner_id": 1, "deleted": 1})
+    is_admin = bool(user.get("role") == "admin" and user.get("_admin_session"))
+    if not f or (f["owner_id"] != user["user_id"] and not is_admin) or (f.get("deleted") and not is_admin):
+        raise HTTPException(404, "File not found")
+    return {"sig": make_file_sig(fid, user["user_id"], is_admin, ttl=300), "expires_in": 300}
+
+
 @api.get("/files/{fid}")
-async def get_file(fid: str, request: Request, token: Optional[str] = None):
+async def get_file(fid: str, request: Request, token: Optional[str] = None, sig: Optional[str] = None):
     auth = request.headers.get("Authorization", "")
     tok = auth[7:] if auth.startswith("Bearer ") else token
-    if not tok:
+    uid: Optional[str] = None
+    is_admin = False
+    if sig:
+        verified = verify_file_sig(fid, sig)
+        if not verified:
+            raise HTTPException(401, "Invalid or expired file signature")
+        uid, is_admin = verified
+    elif tok:
+        user = await user_from_token(tok)
+        uid = user["user_id"]
+        is_admin = bool(user.get("role") == "admin" and user.get("_admin_session"))
+    else:
         raise HTTPException(401, "Not authenticated")
-    user = await user_from_token(tok)
     f = await db.files.find_one({"file_id": fid}, {"_id": 0})
-    is_admin = user.get("role") == "admin" and user.get("_admin_session")
-    if not f or (f["owner_id"] != user["user_id"] and not is_admin) or (f.get("deleted") and not is_admin):
+    if not f or (f["owner_id"] != uid and not is_admin) or (f.get("deleted") and not is_admin):
         raise HTTPException(404, "File not found")
     
     # Check if file is stored in MongoDB (fallback)
@@ -1163,8 +1229,8 @@ async def get_file(fid: str, request: Request, token: Optional[str] = None):
             logger.error(f"Failed to get file {fid} from storage: {e}")
             raise HTTPException(404, "File not found")
     
-    if is_admin and f["owner_id"] != user["user_id"]:
-        await audit(user["user_id"], "admin.document_view", f["owner_id"], {"file_id": fid, "kind": f.get("kind")})
+    if is_admin and f["owner_id"] != uid:
+        await audit(uid, "admin.document_view", f["owner_id"], {"file_id": fid, "kind": f.get("kind")})
     ct = f.get("content_type") or ctype
     headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
     if ct == "application/pdf":
@@ -4167,18 +4233,72 @@ app.include_router(ride_request_router)
 app.include_router(smart_fare_router)
 
 
+def _apply_security_headers(request: Request, response: Response) -> Response:
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)")
+    response.headers.setdefault("Cross-Origin-Resource-Policy", "cross-origin")
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    if proto == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
+
+
 @app.middleware("http")
 async def system_error_alerts(request: Request, call_next):
+    # Enforce max payload size (2 MB) for non-multipart API requests to mitigate DoS floods
+    ct = (request.headers.get("content-type") or "").lower()
+    cl = request.headers.get("content-length")
+    if cl and not ct.startswith("multipart/form-data"):
+        try:
+            if int(cl) > 2 * 1024 * 1024:
+                return _apply_security_headers(
+                    request,
+                    Response(content='{"detail":"Request payload too large."}', status_code=413, media_type="application/json"),
+                )
+        except ValueError:
+            pass
     try:
         response = await call_next(request)
     except Exception as exc:
         logger.exception("Unhandled error on %s %s", request.method, request.url.path)
         await admin_alert("system_error", f"Server error on {request.method} {request.url.path}", None, {"error": str(exc)[:300]})
-        return Response(content='{"detail":"Something went wrong on our side. Please try again."}', status_code=500, media_type="application/json")
+        return _apply_security_headers(
+            request,
+            Response(content='{"detail":"Something went wrong on our side. Please try again."}', status_code=500, media_type="application/json"),
+        )
     if response.status_code >= 500:
         await admin_alert("system_error", f"{response.status_code} on {request.method} {request.url.path}")
-    return response
-app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    return _apply_security_headers(request, response)
+
+
+def _allowed_cors_origins() -> list[str]:
+    raw = os.environ.get("CORS_ORIGINS", "").strip()
+    if raw and raw != "*":
+        origins = [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+        if FRONTEND_URL and FRONTEND_URL not in origins:
+            origins.append(FRONTEND_URL)
+        return origins
+    # Safe explicit dev origins instead of wildcard '*' with allow_credentials=True
+    defaults = [
+        "http://localhost:8081",
+        "http://127.0.0.1:8081",
+        "http://localhost:19006",
+        "http://127.0.0.1:19006",
+    ]
+    if FRONTEND_URL and FRONTEND_URL not in defaults:
+        defaults.append(FRONTEND_URL)
+    return defaults
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_credentials=True,
+    allow_origins=_allowed_cors_origins(),
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With"],
+)
 
 
 @app.on_event("startup")
