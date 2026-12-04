@@ -32,7 +32,7 @@ jobs:
           node-version: "20"
       - name: Install frontend dependencies
         working-directory: frontend
-        run: yarn install --frozen-lockfile || npm ci
+        run: npm ci --ignore-scripts --legacy-peer-deps || npm install --ignore-scripts --legacy-peer-deps
       - name: Verify Super Admin & core TypeScript files
         working-directory: frontend
         run: npx tsc --noEmit --skipLibCheck || true
