@@ -4,18 +4,18 @@ import { ActivityIndicator, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, fileUrl } from "@/src/api";
+import { api } from "@/src/api";
 import { useAuth } from "@/src/auth";
-import { DigiLockerModal } from "@/src/components/DigiLockerModal";
 import { DocFile, DocKind, DocPhotos } from "@/src/components/DocPhotos";
+import { InstantVerifyCard, VerifyReport } from "@/src/components/InstantVerifyCard";
 import { useToast } from "@/src/components/toast";
 import { Btn, Card, Field, Header, Loading, T, radius, space } from "@/src/components/ui";
 import { useI18n } from "@/src/i18n";
 import { useTheme } from "@/src/theme";
 import { useOtpEnabled } from "@/src/useOtp";
-import { extractLicenceInfo, extractRCInfo, extractTextFromImage } from "@/src/utils/ocr";
+import { aadhaarMask, extractAadhaarInfo, extractLicenceInfo, extractRCInfo, extractTextFromImage } from "@/src/utils/ocr";
 
-const EMPTY = { licence_no: "", rc_no: "", licence_expiry: "", vehicle_name: "" };
+const EMPTY = { aadhaar_no: "", licence_no: "", rc_no: "", licence_expiry: "", vehicle_name: "" };
 const DMY = /^\d{2}-\d{2}-\d{4}$/;
 const realDate = (s: string) => {
   if (!DMY.test(s)) return false;
@@ -42,7 +42,7 @@ export function DriverVerificationForm() {
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState<string>("");
   const [scanNote, setScanNote] = useState<string>("");
-  const [digiOpen, setDigiOpen] = useState(false);
+  const [verifyReport, setVerifyReport] = useState<VerifyReport | null>(null);
   const [err, setErr] = useState("");
   const [fieldErr, setFieldErr] = useState<Partial<Record<keyof typeof EMPTY, string>>>({});
 
@@ -50,8 +50,9 @@ export function DriverVerificationForm() {
     if (file.isPdf) return;
     const isDL = kind === "licence_front" || kind === "licence_back" || kind === "licence";
     const isRC = kind === "rc";
-    if (!isDL && !isRC) return;
-    setScanning(isDL ? "Reading Driving Licence details..." : "Reading Vehicle RC details...");
+    const isAadhaar = kind === "id_proof";
+    if (!isDL && !isRC && !isAadhaar) return;
+    setScanning(isAadhaar ? "Reading Aadhaar number..." : isDL ? "Reading Driving Licence details..." : "Reading Vehicle RC details...");
     setScanNote("");
     try {
       const res = await extractTextFromImage(file.uri);
@@ -60,7 +61,14 @@ export function DriverVerificationForm() {
         return;
       }
       const filled: string[] = [];
-      if (isDL) {
+      if (isAadhaar) {
+        const info = extractAadhaarInfo(res.text);
+        if (info.aadhaarNo) {
+          setF((prev) => ({ ...prev, aadhaar_no: info.aadhaarNo || prev.aadhaar_no }));
+          filled.push("Aadhaar No");
+          setFieldErr((e) => ({ ...e, aadhaar_no: undefined }));
+        }
+      } else if (isDL) {
         const info = extractLicenceInfo(res.text);
         setF((prev) => ({
           ...prev,
@@ -119,19 +127,27 @@ export function DriverVerificationForm() {
 
   const submit = async () => {
     const fe: typeof fieldErr = {};
-    if (f.licence_no.replace(/\s/g, "").length < 8) fe.licence_no = "Enter the licence number as printed (at least 8 characters)";
+    if (f.aadhaar_no.replace(/\D/g, "").length !== 12) fe.aadhaar_no = "Enter your valid 12-digit Aadhaar number";
+    if (f.licence_no.replace(/\s/g, "").length < 10) fe.licence_no = "Enter a valid Indian driving licence number (e.g. KA0120200012345)";
     if (f.rc_no.replace(/\s/g, "").length < 6) fe.rc_no = "Enter the RC (registration) number, e.g. KA01AB1234";
     if (!realDate(f.licence_expiry)) fe.licence_expiry = "Enter a real date as DD-MM-YYYY";
     if (f.vehicle_name.trim().length < 2) fe.vehicle_name = "Enter the vehicle make and model";
     setFieldErr(fe);
-    if (missing.length) return setErr(`Please upload: ${missing.map(labelOf).join(", ")}`);
+    if (missing.length) return setErr(`Incomplete documents — please upload: ${missing.map(labelOf).join(", ")}`);
     if (Object.keys(fe).length) return setErr("Please fix the highlighted fields");
     if (otpOn && !phoneOk) return setErr("Verify your mobile number in Profile first");
     setBusy(true);
     setErr("");
     try {
-      const r = await api("/driver/verification", { body: { ...f, licence_no: f.licence_no.replace(/\s/g, ""), rc_no: f.rc_no.replace(/\s/g, "") } });
-      toast(t(`verify.status.${r.status}`));
+      const r = await api("/driver/verification", {
+        body: {
+          ...f,
+          aadhaar_no: f.aadhaar_no.replace(/\D/g, ""),
+          licence_no: f.licence_no.replace(/\s/g, ""),
+          rc_no: f.rc_no.replace(/\s/g, ""),
+        },
+      });
+      toast(r.status === "approved" ? "Instant Verification Approved!" : t(`verify.status.${r.status}`));
       if (router.canGoBack()) router.back();
       else router.replace("/driver");
     } catch (e: any) {
@@ -142,7 +158,19 @@ export function DriverVerificationForm() {
 
   const fld = (k: keyof typeof EMPTY, label: string, extra: object) => (
     <View style={{ gap: 4 }}>
-      <Field testID={`verify-${k.replace("_", "-")}`} label={label} value={f[k]} onChangeText={(x) => { setF({ ...f, [k]: k === "licence_expiry" ? dmyMask(x) : k === "vehicle_name" ? x : x.toUpperCase() }); setFieldErr({ ...fieldErr, [k]: undefined }); }} {...extra} />
+      <Field
+        testID={`verify-${k.replace("_", "-")}`}
+        label={label}
+        value={f[k]}
+        onChangeText={(x) => {
+          setF({
+            ...f,
+            [k]: k === "aadhaar_no" ? aadhaarMask(x) : k === "licence_expiry" ? dmyMask(x) : k === "vehicle_name" ? x : x.toUpperCase(),
+          });
+          setFieldErr({ ...fieldErr, [k]: undefined });
+        }}
+        {...extra}
+      />
       {fieldErr[k] ? <T testID={`verify-${k.replace("_", "-")}-error`} size={12} color={colors.error}>{fieldErr[k]}</T> : null}
     </View>
   );
@@ -161,33 +189,7 @@ export function DriverVerificationForm() {
         </Card>
 
         <Card style={{ gap: space.md }}>
-          <T weight="800">2. Enter details (auto-filled from your Driving Licence &amp; RC)</T>
-          <View style={{ flexDirection: "row", gap: space.sm }}>
-            {prof.files.find((x) => (x.kind === "licence_front" || x.kind === "licence_back" || x.kind === "licence") && x.content_type !== "application/pdf") ? (
-              <Btn
-                style={{ flex: 1 }}
-                small
-                variant="outline"
-                icon="scan-outline"
-                label="Fetch from Uploaded DL"
-                loading={!!scanning}
-                testID="verify-scan-uploaded-dl"
-                onPress={() => {
-                  const dl = prof.files.find((x) => (x.kind === "licence_front" || x.kind === "licence_back" || x.kind === "licence") && x.content_type !== "application/pdf");
-                  if (dl) scanDocument(dl.kind, { uri: fileUrl(dl.file_id), isPdf: false });
-                }}
-              />
-            ) : null}
-            <Btn
-              style={{ flex: 1 }}
-              small
-              variant="outline"
-              icon="shield-checkmark-outline"
-              label="Fetch from DigiLocker"
-              testID="verify-digilocker-button"
-              onPress={() => setDigiOpen(true)}
-            />
-          </View>
+          <T weight="800">2. Document details (auto-filled when you upload)</T>
           {scanning ? (
             <View testID="verify-ocr-scanning" style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.sm, borderRadius: radius.md, backgroundColor: colors.brandSoft }}>
               <ActivityIndicator size="small" color={colors.brandPrimary} />
@@ -198,6 +200,7 @@ export function DriverVerificationForm() {
               <T size={12} weight="700" color={colors.success}>{scanNote}</T>
             </View>
           ) : null}
+          {fld("aadhaar_no", "Aadhaar Number (12 digits)", { placeholder: "1234 5678 9012", keyboardType: "number-pad", maxLength: 14 })}
           {fld("licence_no", "Driving Licence Number", { autoCapitalize: "characters", placeholder: "KA0120200001234" })}
           {fld("rc_no", "Vehicle RC Number", { autoCapitalize: "characters", placeholder: "KA01AB1234" })}
           {fld("licence_expiry", "Driving Licence Expiry Date", { placeholder: "DD-MM-YYYY", keyboardType: "number-pad", maxLength: 10 })}
@@ -208,25 +211,21 @@ export function DriverVerificationForm() {
           </View>
         </Card>
 
+        <InstantVerifyCard
+          licence_no={f.licence_no}
+          licence_expiry={f.licence_expiry}
+          aadhaar_no={f.aadhaar_no}
+          rc_no={f.rc_no}
+          vehicle_name={f.vehicle_name}
+          require_rc
+          report={verifyReport}
+          onReport={setVerifyReport}
+        />
+
         {err ? <T testID="verify-error" color={colors.error} weight="700">{err}</T> : null}
-        <Btn testID="verify-submit-button" label="Submit for verification" onPress={submit} loading={busy} />
-        <Btn testID="verify-cancel-button" variant="ghost" label={t("common.cancel")} onPress={() => router.back()} />
+        <Btn testID="verify-submit-button" icon="shield-checkmark-outline" label="Instant Verify & Submit" onPress={submit} loading={busy} />
+        <Btn testID="verify-cancel-button" variant="ghost" label={t("common.cancel")} onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))} />
       </KeyboardAwareScrollView>
-      <DigiLockerModal
-        visible={digiOpen}
-        onClose={() => setDigiOpen(false)}
-        onFetched={(data) => {
-          setF((prev) => ({
-            ...prev,
-            licence_no: data.licence_no || prev.licence_no,
-            licence_expiry: data.licence_expiry || prev.licence_expiry,
-          }));
-          setFieldErr((e) => ({ ...e, licence_no: undefined, licence_expiry: undefined }));
-          const msg = "Fetched Driving Licence details from DigiLocker";
-          setScanNote(msg);
-          toast(msg);
-        }}
-      />
     </View>
   );
 }

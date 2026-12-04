@@ -72,7 +72,7 @@ export default function LocalDriverRegister() {
   const [step, setStep] = useState(0);
   const [stepErr, setStepErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const [d, setD] = useState<Draft>({ place: null, taluk: null, languages: [], licence_no: "", licence_expiry: "", services: service === "both" ? ["rent", "book"] : service === "book" ? ["book"] : ["rent"], vehicle_ids: [] });
+  const [d, setD] = useState<Draft>({ place: null, taluk: null, languages: [], licence_no: "", licence_expiry: "", aadhaar_no: "", services: service === "both" ? ["rent", "book"] : service === "book" ? ["book"] : ["rent"], vehicle_ids: [] });
   const set = (p: Partial<Draft>) => { setStepErr(""); setD((x) => ({ ...x, ...p })); };
 
   const load = useCallback(async () => {
@@ -106,7 +106,8 @@ export default function LocalDriverRegister() {
       const stale = items.filter((k) => ["licence_front", "licence_back", "id_proof"].includes(k) && !me.files.some((f: any) => f.kind === k && new Date(f.created_at).getTime() > since));
       if (since && stale.length) return "Please upload a new photo for the items marked 'Fix'";
       if (!me.licence_on_file || items.includes("licence_no")) {
-        if (d.licence_no.replace(/\s/g, "").length < 8 && !me.profile?.licence_no) return "Enter your driving licence number";
+        if (d.aadhaar_no.replace(/\D/g, "").length !== 12) return "Enter your valid 12-digit Aadhaar number";
+        if (d.licence_no.replace(/\s/g, "").length < 10 && !me.profile?.licence_no) return "Enter your valid driving licence number";
         if (!/^\d{2}-\d{2}-\d{4}$/.test(d.licence_expiry)) return "Enter licence expiry as DD-MM-YYYY";
       }
     }
@@ -124,8 +125,8 @@ export default function LocalDriverRegister() {
     setBusy(true);
     try {
       const r = await api("/pro/register", { body: { home: homePayload(d.taluk!, d.place),
-        languages: d.languages, licence_no: d.licence_no.trim() || null, licence_expiry: d.licence_expiry || null, services: d.services, vehicle_ids: d.services.includes("book") ? d.vehicle_ids : [] } });
-      toast(r.status === "approved" ? "Approved — welcome!" : "Submitted for verification");
+        languages: d.languages, licence_no: d.licence_no.trim() || null, licence_expiry: d.licence_expiry || null, aadhaar_no: d.aadhaar_no.replace(/\D/g, "") || null, services: d.services, vehicle_ids: d.services.includes("book") ? d.vehicle_ids : [] } });
+      toast(r.status === "approved" ? "Instant Verification Approved — welcome!" : "Submitted for verification");
       setEditing(false);
       setStep(0);
       await load();

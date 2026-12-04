@@ -46,6 +46,7 @@ from ride_requests import (
     process_trip_matches,
 )
 from smart_fare import SMART_FARE_INDEXES, get_smart_fare_router
+from instant_verify import evaluate_instant_verification
 from seed_data import PLACES, POPULAR_ROUTES, STATES
 
 ROOT_DIR = Path(__file__).parent
@@ -959,6 +960,16 @@ class VerificationIn(BaseModel):
     licence_no: str = Field(min_length=8, max_length=20)
     licence_expiry: str = Field(pattern=DMY)
     rc_no: str = Field(min_length=6, max_length=15)
+    aadhaar_no: Optional[str] = Field(default=None, max_length=20)
+
+
+class InstantVerifyCheckIn(BaseModel):
+    licence_no: Optional[str] = Field(default=None, max_length=20)
+    licence_expiry: Optional[str] = Field(default=None, max_length=15)
+    aadhaar_no: Optional[str] = Field(default=None, max_length=20)
+    rc_no: Optional[str] = Field(default=None, max_length=20)
+    vehicle_name: Optional[str] = Field(default=None, max_length=80)
+    require_rc: bool = False
 
 
 class LicenceVerificationIn(BaseModel):
@@ -1253,37 +1264,90 @@ async def driver_profile(user: dict = Depends(get_user)):
             "kinds": kinds, "missing": missing_kinds(files), "locked": user.get("driver_status") in LOCKED_STATUSES}
 
 
+async def _has_valid_profile_photo(user: dict) -> bool:
+    pic = (user.get("picture") or "").strip()
+    if pic.startswith("file_"):
+        f = await db.files.find_one({"file_id": pic, "owner_id": user["user_id"], "deleted": {"$ne": True}}, {"_id": 0, "file_id": 1})
+        return bool(f)
+    return pic.startswith("https://") and len(pic) > 12
+
+
+@api.post("/driver/instant-verify-check")
+async def instant_verify_check(body: InstantVerifyCheckIn, user: dict = Depends(get_user)):
+    """Live instant verification check for User Photo, Aadhaar, Driving Licence, and optional RC."""
+    files = await active_files(user["user_id"])
+    has_photo = await _has_valid_profile_photo(user)
+    report = evaluate_instant_verification(
+        user=user,
+        files=files,
+        licence_no=body.licence_no,
+        licence_expiry=body.licence_expiry,
+        aadhaar_no=body.aadhaar_no,
+        has_profile_file=has_photo,
+        rc_no=body.rc_no,
+        vehicle_name=body.vehicle_name,
+        require_rc=body.require_rc,
+        salt=JWT_SECRET,
+    )
+    return {
+        "passed": report["passed"],
+        "decision": report["decision"],
+        "checks": report["checks"],
+        "errors": report["errors"],
+        "aadhaar_masked": report["aadhaar_masked"],
+    }
+
+
 @api.post("/driver/verification")
 async def submit_verification(body: VerificationIn, user: dict = Depends(get_user)):
     if user.get("driver_status") in LOCKED_STATUSES:
         raise HTTPException(400, "Verification already submitted")
-    missing = missing_kinds(await active_files(user["user_id"]))
-    if missing:
-        raise HTTPException(400, f"Please upload: {', '.join(DOC_META[k][0] for k in missing)}")
+    files = await active_files(user["user_id"])
     phone = re.sub(r"\D", "", user.get("phone") or "")[-10:]
-    if otp_configured() and not re.fullmatch(r"[6-9]\d{9}", phone):  # mobile required only once MSG91 OTP is live
+    if otp_configured() and not re.fullmatch(r"[6-9]\d{9}", phone):
         raise HTTPException(400, "Add a valid 10-digit mobile number in Profile → Edit profile first. We use your registered number for verification.")
-    if not (re.fullmatch(DMY, body.licence_expiry) and valid_dmy(body.licence_expiry)):
-        raise HTTPException(400, "Licence expiry: enter a real date as DD-MM-YYYY")
-    if datetime.strptime(body.licence_expiry, "%d-%m-%Y").date() < datetime.now(IST).date():
-        raise HTTPException(400, "Your driving licence has expired. Please renew it before applying.")
+    has_photo = await _has_valid_profile_photo(user)
+    report = evaluate_instant_verification(
+        user=user,
+        files=files,
+        licence_no=body.licence_no,
+        licence_expiry=body.licence_expiry,
+        aadhaar_no=body.aadhaar_no,
+        has_profile_file=has_photo,
+        rc_no=body.rc_no,
+        vehicle_name=body.vehicle_name,
+        require_rc=True,
+        salt=JWT_SECRET,
+    )
+    if not report["passed"]:
+        await audit(user["user_id"], "driver.instant_rejected", user["user_id"], {"errors": report["errors"]})
+        raise HTTPException(400, "Instant verification rejected — incomplete or invalid data:\n• " + "\n• ".join(report["errors"]))
     prev = user.get("driver_status", "not_submitted")
-    settings = await get_settings()
-    status = "approved" if settings.get("instant_driver_approval") else "under_review"
-    doc = {**body.model_dump(), "licence_no": body.licence_no.upper().replace(" ", ""), "rc_no": body.rc_no.upper().replace(" ", ""),
-           "vehicle_name": body.vehicle_name.strip(), "phone": phone,
-           "user_id": user["user_id"], "submitted_at": now(), "admin_note": "", "reviewed_at": None}
+    status = "approved"
+    doc = {
+        "vehicle_name": body.vehicle_name.strip(),
+        "licence_no": report["licence_clean"],
+        "licence_expiry": body.licence_expiry,
+        "rc_no": report["rc_clean"],
+        "aadhaar_masked": report["aadhaar_masked"],
+        "aadhaar_hash": report["aadhaar_hash"],
+        "phone": phone,
+        "user_id": user["user_id"],
+        "submitted_at": now(),
+        "reviewed_at": now(),
+        "instant_verified": True,
+        "verification_checks": report["checks"],
+        "admin_note": "",
+    }
     await db.driver_documents.update_one({"user_id": user["user_id"]}, {"$set": doc}, upsert=True)
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"driver_status": status}})
     resub = prev in ("rejected", "resubmit")
-    await add_history(user["user_id"], "resubmitted" if resub else "submitted", user["user_id"])
-    await admin_alert("resubmission" if resub else "verification_submitted",
-                      f"{'Documents resubmitted' if resub else 'New driver verification'}: {user.get('name')}", user["user_id"])
-    if status == "approved":
-        await notify(user["user_id"], "driver_approved", {})
-        asyncio.create_task(notify_driver_status_email(user["user_id"], "approved", ""))
-    await audit(user["user_id"], "driver.submit", user["user_id"], {"status": status})
-    return {"status": status}
+    await add_history(user["user_id"], "instant_approved", user["user_id"])
+    await admin_alert("verification_submitted", f"Driver instant-verified: {user.get('name')}", user["user_id"])
+    await notify(user["user_id"], "driver_approved", {})
+    asyncio.create_task(notify_driver_status_email(user["user_id"], "approved", ""))
+    await audit(user["user_id"], "driver.instant_approved", user["user_id"], {"status": status})
+    return {"status": status, "instant_verified": True, "checks": report["checks"], "aadhaar_masked": report["aadhaar_masked"]}
 
 
 # Maximum passenger seats (driver excluded). SUV/MUV: driver enters the RC-approved seating minus the driver, up to 8.
@@ -2874,6 +2938,12 @@ async def clear_searches(user: dict = Depends(get_user)):
     return {"ok": True}
 
 
+@api.delete("/searches/{key:path}")
+async def delete_search(key: str, user: dict = Depends(get_user)):
+    await db.searches.delete_one({"user_id": user["user_id"], "key": key})
+    return {"ok": True}
+
+
 class MissingPlaceIn(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     local_name: str = Field(default="", max_length=100)
@@ -2957,6 +3027,7 @@ class ProDriverIn(BaseModel):
     languages: List[str] = Field(min_length=1, max_length=15)
     licence_no: Optional[str] = Field(default=None, max_length=20)  # reused from carpool verification when omitted
     licence_expiry: Optional[str] = Field(default=None, pattern=r"^\d{2}-\d{2}-\d{4}$")
+    aadhaar_no: Optional[str] = Field(default=None, max_length=20)
     services: List[Literal["rent", "book"]] = Field(default_factory=lambda: ["rent"], min_length=1, max_length=2)
     vehicle_ids: List[str] = Field(default_factory=list, max_length=5)
     # optional (older clients)
@@ -3047,34 +3118,54 @@ async def pro_register(body: ProDriverIn, user: dict = Depends(get_user)):
     existing = await db.pro_drivers.find_one({"user_id": uid}, {"_id": 0}) or {}
     if existing.get("status") in ("under_review", "approved"):
         raise HTTPException(400, "Local driver profile already submitted")
-    missing = [k for k in missing_kinds(await active_files(uid)) if k in LOCAL_DOC_KINDS]
-    if missing:
-        raise HTTPException(400, "Please upload: " + ", ".join(DOC_META[k][0] for k in missing))
-    dd = await db.driver_documents.find_one({"user_id": uid}, {"_id": 0, "licence_no": 1, "licence_expiry": 1}) or {}
+    files = await active_files(uid)
+    dd = await db.driver_documents.find_one({"user_id": uid}, {"_id": 0, "licence_no": 1, "licence_expiry": 1, "aadhaar_masked": 1, "aadhaar_hash": 1}) or {}
     lic = re.sub(r"[\s-]", "", body.licence_no or existing.get("licence_no") or dd.get("licence_no") or "").upper()
     exp = body.licence_expiry or existing.get("licence_expiry") or dd.get("licence_expiry")
-    if not re.fullmatch(r"[A-Z0-9]{8,20}", lic):
-        raise HTTPException(400, "Enter your driving licence number")
-    if not exp or not valid_dmy(exp) or datetime.strptime(exp, "%d-%m-%Y").date() < datetime.now(IST).date():
-        raise HTTPException(400, "Licence expiry: enter a valid future date (DD-MM-YYYY)")
+    has_photo = await _has_valid_profile_photo(user)
+    report = evaluate_instant_verification(
+        user=user,
+        files=files,
+        licence_no=lic,
+        licence_expiry=exp,
+        aadhaar_no=body.aadhaar_no,
+        has_profile_file=has_photo,
+        require_rc=False,
+        salt=JWT_SECRET,
+    )
+    # Allow reusing previously verified Aadhaar hash if driver already passed Carpool instant verification
+    if not body.aadhaar_no and dd.get("aadhaar_hash"):
+        report["errors"] = [e for e in report["errors"] if not e.startswith("Aadhaar Number:")]
+        for chk in report["checks"]:
+            if chk["key"] == "aadhaar_no":
+                chk["ok"] = True
+                chk["detail"] = f"Verified on file ({dd.get('aadhaar_masked')})"
+        report["passed"] = len(report["errors"]) == 0
+        report["aadhaar_masked"] = dd.get("aadhaar_masked")
+        report["aadhaar_hash"] = dd.get("aadhaar_hash")
+    if not report["passed"]:
+        await audit(uid, "pro.instant_rejected", uid, {"errors": report["errors"]})
+        raise HTTPException(400, "Instant verification rejected — incomplete or invalid data:\n• " + "\n• ".join(report["errors"]))
     vids = list(dict.fromkeys(body.vehicle_ids)) if "book" in body.services else []
     vs = await db.vehicles.find({"vehicle_id": {"$in": vids}, "owner_id": uid, "deleted": {"$ne": True}}, {"_id": 0}).to_list(10)
     if "book" in body.services and not vs:
-        raise HTTPException(400, "Add at least one vehicle to offer Book a Driver")
+        raise HTTPException(400, "Add at least one vehicle to offer Book a Car")
     for v in vs:
         if v.get("commercial_status") != "approved":
             await commercial_ready(v)
     flagged = [k for k in existing.get("resubmit_items") or [] if k in LOCAL_DOC_KINDS]
     if flagged and existing.get("reviewed_at"):
         since = existing["reviewed_at"].replace(tzinfo=timezone.utc) if existing["reviewed_at"].tzinfo is None else existing["reviewed_at"]
-        fresh = {f["kind"] for f in await active_files(uid) if (f["created_at"].replace(tzinfo=timezone.utc) if f["created_at"].tzinfo is None else f["created_at"]) > since}
+        fresh = {f["kind"] for f in files if (f["created_at"].replace(tzinfo=timezone.utc) if f["created_at"].tzinfo is None else f["created_at"]) > since}
         stale = [k for k in flagged if k not in fresh]
         if stale:
             raise HTTPException(400, "Please upload a new photo for: " + ", ".join(DOC_META[k][0] for k in stale))
-    status = "approved" if (await get_settings()).get("instant_driver_approval") else "under_review"
+    status = "approved"
     home = await home_snapshot(body.home, existing.get("home"))
     rates = {**DEFAULT_RATES, **((await get_settings()).get("local_rates") or {})}
-    rec = {"home": home, "languages": [x.strip() for x in body.languages if x.strip()], "licence_no": lic, "licence_expiry": exp,
+    rec = {"home": home, "languages": [x.strip() for x in body.languages if x.strip()], "licence_no": report["licence_clean"], "licence_expiry": exp,
+           "aadhaar_masked": report["aadhaar_masked"], "aadhaar_hash": report["aadhaar_hash"],
+           "instant_verified": True, "verification_checks": report["checks"], "reviewed_at": now(),
            "services": sorted(set(body.services)), "experience_years": existing.get("experience_years", body.experience_years),
            "vehicle_types": existing.get("vehicle_types") or body.vehicle_types,
            "acceptOutstationTrips": existing.get("acceptOutstationTrips", False), "availability": existing.get("availability") or [],
@@ -3083,6 +3174,9 @@ async def pro_register(body: ProDriverIn, user: dict = Depends(get_user)):
            "service_taluk_codes": [home["subdistrict_code"]], "vehicle_ids": [v["vehicle_id"] for v in vs], "vehicles_migrated": True,
            "user_id": uid, "name": user["name"], "status": status, "submitted_at": now(), "admin_note": "", "resubmit_items": []}
     await db.pro_drivers.update_one({"user_id": uid}, {"$set": rec}, upsert=True)
+    await db.users.update_one({"user_id": uid}, {"$set": {"driver_status": "approved"}})
+    await notify(uid, "driver_approved", {})
+    asyncio.create_task(notify_driver_status_email(uid, "approved", ""))
     pending = [v["vehicle_id"] for v in vs if v.get("commercial_status") != "approved"]
     if pending:
         await db.vehicles.update_many({"vehicle_id": {"$in": pending}}, {"$set": {"commercial_status": "pending", "commercial_requested_at": now()}})

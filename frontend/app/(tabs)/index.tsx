@@ -130,7 +130,17 @@ function PassengerHome() {
                     <T weight="700" size={13} numberOfLines={1}>{s.kind === "hire" ? `${s.origin?.name} · ${t(`v2.svc.${s.service ?? "hourly"}`)}` : `${s.origin?.name} → ${s.destination?.name}`}</T>
                     <T size={11} color={colors.muted}>{s.date ? fmtDate(s.date) : t("search.any_date")} · {fmtDate(s.at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</T>
                   </View>
-                  <Pressable testID={`remove-recent-${s.key}`} onPress={async () => { await api(`/searches/${s.key}`, { method: "DELETE" }); setRecent(recent.filter((r: any) => r.key !== s.key)); }} hitSlop={8}>
+                  <Pressable
+                    testID={`remove-recent-${s.key}`}
+                    onPress={async (e: any) => {
+                      e?.stopPropagation?.();
+                      setRecent((prev) => prev.filter((r: any) => r.key !== s.key));
+                      try {
+                        await api(`/searches/${encodeURIComponent(s.key)}`, { method: "DELETE" });
+                      } catch {}
+                    }}
+                    hitSlop={8}
+                  >
                     <Ionicons name="close-circle" size={20} color={colors.muted} />
                   </Pressable>
                 </Card>

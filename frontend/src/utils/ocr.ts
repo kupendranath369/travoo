@@ -155,3 +155,26 @@ export function extractRCInfo(ocrText: string) {
     vehicleName,
   };
 }
+
+/** Format 12-digit Aadhaar number as "XXXX XXXX XXXX" while typing. */
+export function aadhaarMask(raw: string): string {
+  const d = raw.replace(/\D/g, '').slice(0, 12);
+  return [d.slice(0, 4), d.slice(4, 8), d.slice(8, 12)].filter(Boolean).join(' ');
+}
+
+/**
+ * Extract Aadhaar card details (12-digit Aadhaar number, DOB, name) from OCR text.
+ */
+export function extractAadhaarInfo(ocrText: string) {
+  const text = ocrText.toUpperCase();
+  // Match 12-digit Indian Aadhaar number starting with 2-9 (grouped 4-4-4 or continuous)
+  const m =
+    text.match(/\b([2-9]\d{3})[\s\-]?(\d{4})[\s\-]?(\d{4})\b/) ||
+    text.match(/([2-9]\d{11})/);
+  const aadhaarNo = m ? (m.length >= 4 ? `${m[1]} ${m[2]} ${m[3]}` : aadhaarMask(m[1])) : null;
+
+  const dobMatch = text.match(/(?:DOB|DATE\s*OF\s*BIRTH|YOB)\s*[:\-]?\s*(\d{2}[-/.]\d{2}[-/.]\d{4})/);
+  const dob = dobMatch ? dobMatch[1].replace(/[/.]/g, '-') : null;
+
+  return { aadhaarNo, dob };
+}

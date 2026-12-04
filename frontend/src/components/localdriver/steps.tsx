@@ -3,9 +3,9 @@ import { useRouter } from "expo-router";
 import React, { useState } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 
-import { fileUrl, Loc, pictureUrl } from "@/src/api";
-import { DigiLockerModal } from "@/src/components/DigiLockerModal";
+import { Loc, pictureUrl } from "@/src/api";
 import { DocPhotos } from "@/src/components/DocPhotos";
+import { InstantVerifyCard, VerifyReport } from "@/src/components/InstantVerifyCard";
 import { HomeLocationField } from "@/src/components/localdriver/HomeLocationModal";
 import { float, ITEM_LABEL, LanguageSelect, ServiceCard } from "@/src/components/localdriver/parts";
 import { VehicleForm } from "@/src/components/localdriver/VehicleForm";
@@ -15,14 +15,14 @@ import { useToast } from "@/src/components/toast";
 import { Avatar, Badge, Btn, Card, Field, T, radius, space } from "@/src/components/ui";
 import { useTheme } from "@/src/theme";
 import { useOtpEnabled } from "@/src/useOtp";
-import { extractLicenceInfo, extractTextFromImage } from "@/src/utils/ocr";
+import { aadhaarMask, extractAadhaarInfo, extractLicenceInfo, extractTextFromImage } from "@/src/utils/ocr";
 
 const dmyMask = (x: string) => {
   const digits = x.replace(/\D/g, "").slice(0, 8);
   return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4, 8)].filter(Boolean).join("-");
 };
 
-export type Draft = { place: Loc | null; taluk: Taluk | null; languages: string[]; licence_no: string; licence_expiry: string; services: string[]; vehicle_ids: string[] };
+export type Draft = { place: Loc | null; taluk: Taluk | null; languages: string[]; licence_no: string; licence_expiry: string; aadhaar_no: string; services: string[]; vehicle_ids: string[] };
 
 const Flag = ({ k, items }: { k: string; items: string[] }) => items.includes(k) ? <Badge testID={`pro-flag-${k}`} icon="alert-circle" label={`Fix: ${ITEM_LABEL[k]}`} tone="error" /> : null;
 
@@ -62,27 +62,39 @@ export function StepDocs({ me, d, set, items, reload }: { me: any; d: Draft; set
   const toast = useToast();
   const [scanning, setScanning] = useState(false);
   const [scanNote, setScanNote] = useState("");
-  const [digiOpen, setDigiOpen] = useState(false);
+  const [verifyReport, setVerifyReport] = useState<VerifyReport | null>(null);
   const reuse = me.docs_locked && !me.missing.length;
 
-  const runOcr = async (uri: string) => {
+  const runOcr = async (uri: string, mode: "dl" | "aadhaar" = "dl") => {
     setScanning(true);
     setScanNote("");
     try {
       const res = await extractTextFromImage(uri);
       if (res.text) {
-        const info = extractLicenceInfo(res.text);
-        const patch: Partial<Draft> = {};
-        const filled: string[] = [];
-        if (info.licenceNo) { patch.licence_no = info.licenceNo; filled.push("Licence No"); }
-        if (info.expiry) { patch.licence_expiry = info.expiry; filled.push("Expiry Date"); }
-        if (filled.length) {
-          set(patch);
-          const msg = `Auto-filled from Driving Licence: ${filled.join(", ")}`;
-          setScanNote(msg);
-          toast(msg);
+        if (mode === "aadhaar") {
+          const info = extractAadhaarInfo(res.text);
+          if (info.aadhaarNo) {
+            set({ aadhaar_no: info.aadhaarNo });
+            const msg = `Auto-fetched Aadhaar Number: ${info.aadhaarNo}`;
+            setScanNote(msg);
+            toast(msg);
+          } else {
+            setScanNote("Could not read Aadhaar number clearly — please enter your 12-digit Aadhaar number below.");
+          }
         } else {
-          setScanNote("Could not read Driving Licence clearly — try DigiLocker or enter manually.");
+          const info = extractLicenceInfo(res.text);
+          const patch: Partial<Draft> = {};
+          const filled: string[] = [];
+          if (info.licenceNo) { patch.licence_no = info.licenceNo; filled.push("Licence No"); }
+          if (info.expiry) { patch.licence_expiry = info.expiry; filled.push("Expiry Date"); }
+          if (filled.length) {
+            set(patch);
+            const msg = `Auto-fetched from Driving Licence: ${filled.join(", ")}`;
+            setScanNote(msg);
+            toast(msg);
+          } else {
+            setScanNote("Could not read Driving Licence clearly — try DigiLocker or enter manually.");
+          }
         }
       }
     } catch {
@@ -94,11 +106,11 @@ export function StepDocs({ me, d, set, items, reload }: { me: any; d: Draft; set
   const onFilePicked = (kind: string, file: { uri: string; isPdf: boolean }) => {
     if (file.isPdf) return;
     if (kind === "licence_front" || kind === "licence_back" || kind === "licence") {
-      runOcr(file.uri);
+      runOcr(file.uri, "dl");
+    } else if (kind === "id_proof") {
+      runOcr(file.uri, "aadhaar");
     }
   };
-
-  const uploadedDL = (me.files ?? []).find((f: any) => (f.kind === "licence_front" || f.kind === "licence_back" || f.kind === "licence") && f.content_type !== "application/pdf");
 
   return (
     <View style={{ gap: space.lg }}>
@@ -123,54 +135,38 @@ export function StepDocs({ me, d, set, items, reload }: { me: any; d: Draft; set
         </Card>
       ) : (
         <View style={{ gap: space.md }}>
-          <View style={{ flexDirection: "row", gap: space.sm }}>
-            {uploadedDL ? (
-              <Btn
-                style={{ flex: 1 }}
-                small
-                variant="outline"
-                icon="scan-outline"
-                label="Fetch from Uploaded DL"
-                loading={scanning}
-                testID="pro-scan-uploaded-dl"
-                onPress={() => runOcr(fileUrl(uploadedDL.file_id))}
-              />
-            ) : null}
-            <Btn
-              style={{ flex: 1 }}
-              small
-              variant="outline"
-              icon="shield-checkmark-outline"
-              label="Fetch from DigiLocker"
-              testID="pro-digilocker-button"
-              onPress={() => setDigiOpen(true)}
-            />
-          </View>
           {scanning ? (
             <View testID="pro-ocr-scanning" style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.sm, borderRadius: radius.md, backgroundColor: colors.brandSoft }}>
               <ActivityIndicator size="small" color={colors.brandPrimary} />
-              <T size={12} weight="700" color={colors.brandPrimary}>Reading Driving Licence number &amp; expiry date...</T>
+              <T size={12} weight="700" color={colors.brandPrimary}>Reading uploaded document details automatically...</T>
             </View>
           ) : scanNote ? (
             <View testID="pro-ocr-note" style={{ padding: space.sm, borderRadius: radius.md, backgroundColor: colors.successSoft }}>
               <T size={12} weight="700" color={colors.success}>{scanNote}</T>
             </View>
           ) : null}
+          <Field
+            testID="pro-aadhaar-no"
+            label="Aadhaar Number (12 digits)"
+            placeholder="1234 5678 9012"
+            value={d.aadhaar_no}
+            onChangeText={(x) => set({ aadhaar_no: aadhaarMask(x) })}
+            maxLength={14}
+            keyboardType="number-pad"
+          />
           <Flag k="licence_no" items={items} />
           <Field testID="pro-licence-no" label="Driving licence number" placeholder="KA0120201234567" autoCapitalize="characters" value={d.licence_no} onChangeText={(x) => set({ licence_no: x.toUpperCase() })} maxLength={20} />
           <Flag k="licence_expiry" items={items} />
           <Field testID="pro-licence-expiry" label="Licence valid until (DD-MM-YYYY)" placeholder="31-12-2030" value={d.licence_expiry} onChangeText={(x) => set({ licence_expiry: dmyMask(x) })} maxLength={10} keyboardType="number-pad" />
         </View>
       )}
-      <DigiLockerModal
-        visible={digiOpen}
-        onClose={() => setDigiOpen(false)}
-        onFetched={(data) => {
-          set(data);
-          const msg = "Fetched Driving Licence details from DigiLocker";
-          setScanNote(msg);
-          toast(msg);
-        }}
+      <InstantVerifyCard
+        licence_no={d.licence_no || me.profile?.licence_no}
+        licence_expiry={d.licence_expiry || me.licence_expiry_on_file}
+        aadhaar_no={d.aadhaar_no}
+        require_rc={false}
+        report={verifyReport}
+        onReport={setVerifyReport}
       />
     </View>
   );
